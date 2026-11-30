@@ -496,7 +496,7 @@
             "type": "string",
             "maxLength": 60
           },
-          "markdownDescription": "Names for Claude accounts in the Agent Usage panel, by account id, shown in place of the email Claude Code gives an account, or of `Account 2` where it gave none. Set them with the panel's **Name…** buttons; an account's id is on hover there. They are kept in the Default profile's settings, whichever profile is in use, and Settings Sync leaves them out only while LLM Tokenizer is installed in Default: with it in another profile alone, or in a remote window, add `llm-tokenizer.claudeCodeAccountNames` to `settingsSync.ignoredSettings` to keep them on this machine."
+          "markdownDescription": "Names for Claude accounts in the Agent Usage panel, by account id, shown in place of the email Claude Code gives an account, or of `Account 2` where it gave none. Set them with the panel's **Name…** buttons; an account's id is in its details there. They are kept in the Default profile's settings, whichever profile is in use, and Settings Sync leaves them out only while LLM Tokenizer is installed in Default: with it in another profile alone, or in a remote window, add `llm-tokenizer.claudeCodeAccountNames` to `settingsSync.ignoredSettings` to keep them on this machine."
         },
         "llm-tokenizer.codexAccountNames": {
           "type": "object",
@@ -507,7 +507,7 @@
             "type": "string",
             "maxLength": 60
           },
-          "markdownDescription": "Names for Codex's accounts in the Agent Usage panel, by ChatGPT user id, shown in place of `Account 2`: Codex's records name an account by its ids alone. Set them with the panel's **Name…** buttons; an account's ids are on hover there. They are kept in the Default profile's settings, whichever profile is in use, and Settings Sync leaves them out only while LLM Tokenizer is installed in Default: with it in another profile alone, or in a remote window, add `llm-tokenizer.codexAccountNames` to `settingsSync.ignoredSettings` to keep them on this machine."
+          "markdownDescription": "Names for Codex's accounts in the Agent Usage panel, by ChatGPT user id, shown in place of `Account 2`: Codex's records name an account by its ids alone. Set them with the panel's **Name…** buttons; an account's ids are in its details there. They are kept in the Default profile's settings, whichever profile is in use, and Settings Sync leaves them out only while LLM Tokenizer is installed in Default: with it in another profile alone, or in a remote window, add `llm-tokenizer.codexAccountNames` to `settingsSync.ignoredSettings` to keep them on this machine."
         }
       }
     }

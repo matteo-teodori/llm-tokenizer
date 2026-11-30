@@ -204,7 +204,20 @@ many of the files it has gone through, and shows the totals as they grow.
 *Active* is a session's time between requests in the range, its subagents'
 included, leaving out every pause of over 15 minutes: Claude and its tools at
 work, and your replies within that, rather than how long the session stayed
-open.
+open. An (i) beside the total's line, a section's heading, or the Active
+column says what each of these is, on hover, on focus, or kept open by a
+click, as the editor's own hovers are.
+
+**Details.** A row of Sessions, Projects or Accounts opens beneath itself, at
+a click anywhere on it or Enter on its first cell, to its details: a
+session's whole id and folder, each with a Copy, its requests in the range
+with when they began and ended, its accounts and when each began, what it
+processed, every model it went through and its compactions; a project's
+folder, its agents' shares, its accounts and its largest sessions; an
+account's ids, numbers and names, when it was used, its projects and the
+usage limits it reached, with **Show Only This Account**. Several stay open,
+through updates, sorts and the panel hidden, until closed, **Collapse All**,
+or Escape in one.
 
 **Accounts.** Claude Code records, in each session's transcript, which Claude
 account and organization the session is signed in to, by id, and records it
@@ -226,7 +239,7 @@ so an account you have since signed out of keeps its name; one never named
 there is *Account 3*, by a number the history gives each account as it first
 sees it, and keeps. Below each, when it was used and in which projects tell
 it apart, and **Name…** gives it a name of your own, kept in **Claude Code
-Account Names** by its id (on hover). Labels that would read alike, two
+Account Names** by its id (in its details). Labels that would read alike, two
 organizations of one name say, or letters of another script that show as the
 other's do (as Unicode lists them confusable), end with the first digits of
 what tells them apart: their accounts' ids, and their organizations' where
@@ -431,7 +444,7 @@ Sync on, remove them first, or add them to `settingsSync.ignoredSettings`.
   in: it is a session of its own.
 - A Codex refusal at a usage limit before version 0.41, which wrote nothing.
 - The size of a Codex compaction, which its records never give: a session's
-  compactions are counted, with no sizes on hover.
+  compactions are counted, with no size in their details.
 - A compressed Codex record cut short: it is counted among the files that
   could not be read.
 

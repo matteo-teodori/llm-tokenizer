@@ -438,6 +438,10 @@ function livePage(
     let nextStrips = firstStrips;
     const details = { current: { open: false } as { open: boolean } | null };
     const focused: string[] = [];
+    // What each focus() was asked with: a restore must not scroll the reader to what they last pressed.
+    const focusedWith: unknown[] = [];
+    // What was scrolled into view, and how: a control the reader saw, which the update moved.
+    const scrolledIntoView: unknown[] = [];
     const written: string[] = [];
     // Each list's Collapse All, and the live region no update writes over.
     const collapses = new Map<string, { dataset: { collapse: string }; hidden: boolean }>();
@@ -483,7 +487,20 @@ function livePage(
             const pager = /^nav\[data-pages="([^"]+)"\]$/.exec(selector);
             // A reader's place no test made is not there, as the DOM finds none.
             const place = /^(\[data-anchor=|button\[data-detail=)/.test(selector);
-            return found?.(selector) ?? (pager ? (pagers.find(p => p.dataset.pages === pager[1]) ?? null) : place ? null : { focus: () => focused.push(selector) });
+            return (
+                found?.(selector) ??
+                (pager
+                    ? (pagers.find(p => p.dataset.pages === pager[1]) ?? null)
+                    : place
+                      ? null
+                      : {
+                            focus: (options?: unknown) => {
+                                focused.push(selector);
+                                focusedWith.push(options ?? null);
+                            },
+                            scrollIntoView: (options?: unknown) => scrolledIntoView.push([selector, options ?? null]),
+                        })
+            );
         },
         // Kept apart by phase: scrollend does not bubble, so only a listener
         // that captures it hears it from a strip.
@@ -521,6 +538,8 @@ function livePage(
     return {
         posted,
         focused,
+        focusedWith,
+        scrolledIntoView,
         written,
         details,
         document,
@@ -962,10 +981,10 @@ suite('usage page', () => {
         const page = (cacheRead: number, rest: number) =>
             renderFragments(view({ report: report({ totals: { ...totals(cacheRead + rest), input: rest, cacheRead } }) })).body;
         // The maintainer's last 7 days: 98.0% of 12.2 billion was cache reads.
-        assert.ok(page(11_997_234_660, 239_749_843).includes('tokens processed · 98% cache reads, the conversation each request sends again · 3 requests'));
+        assert.ok(page(11_997_234_660, 239_749_843).includes('</button> · 98% cache reads · 3 requests'));
         assert.ok(page(996, 4).includes('· 99% cache reads'), 'rounded up to all of it');
         assert.ok(page(1, 999).includes('· under 1% cache reads'));
-        assert.ok(!page(0, 1_000).includes('cache reads,'));
+        assert.ok(!page(0, 1_000).includes('% cache reads'));
     });
 
     test("the cache reads' share is one figure, cut alike on the total's line and on its bar", () => {
@@ -973,7 +992,7 @@ suite('usage page', () => {
         // 96% on the Cache read bar just below it.
         const shown = (cacheRead: number, rest: number) => {
             const body = renderFragments(view({ report: report({ totals: { ...totals(cacheRead + rest), input: rest, cacheRead } }) })).body;
-            const line = /· ([^ ]+) cache reads, the conversation/.exec(body)?.[1];
+            const line = /· ([^ ]+) cache reads · /.exec(body)?.[1];
             const bar = /title="Cache read">Cache read<\/div>[\s\S]*?class="row-share">([^<]*)</.exec(body)?.[1];
             return [line, bar];
         };
@@ -1007,10 +1026,13 @@ suite('usage page', () => {
     });
 
     test('processed, never used, and cache reads explained', () => {
-        const all = text(renderFragments(view({ report: report({ totals: { ...totals(1_278), input: 278, cacheRead: 1_000 } }) }))).toLowerCase();
+        const fragments = renderFragments(view({ report: report({ totals: { ...totals(1_278), input: 278, cacheRead: 1_000 } }) }));
+        const all = text(fragments).toLowerCase();
         assert.ok(all.includes('tokens processed'));
-        assert.ok(!/tokens used|used tokens/.test(all));
-        assert.ok(all.includes('78% cache reads, the conversation each request sends again'));
+        assert.ok(!/tokens used|used tokens/.test(all + fragments.tips.toLowerCase()));
+        assert.ok(all.includes('78% cache reads'));
+        // What they are, in the total's (i).
+        assert.ok(fragments.tips.includes('<p>Cache reads are the conversation each request sends again, which the cache serves'));
         // One share of cache reads on the page, not a second of input alone.
         assert.strictEqual(all.match(/% cache reads|read from the cache/g)?.length, 1, all);
     });
@@ -1291,6 +1313,20 @@ suite('usage page', () => {
         };
         page.update(renderFragments(view({ zone: 'UTC' })), [fakeStrip('sessions', 'processed', ['label', 'processed'], [])]);
         assert.deepStrictEqual(page.focused, ['#sessions > .page:nth-child(1) button[data-sort-key="processed"]']);
+        // Put back without scrolling to it: the reader may have scrolled away from what they last pressed.
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.focusedWith)), [{ preventScroll: true }]);
+        assert.deepStrictEqual(page.scrolledIntoView, [], 'out of view before, and brought back');
+        // One the reader saw, which the update moved: brought back the least way.
+        const seen = { ...page.document.activeElement as object, getBoundingClientRect: () => ({ top: 300, bottom: 320 }) };
+        page.document.activeElement = seen;
+        page.update(renderFragments(view({ zone: 'Europe/Rome' })), [fakeStrip('sessions', 'processed', ['label', 'processed'], [])]);
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.scrolledIntoView)), [
+            ['#sessions > .page:nth-child(1) button[data-sort-key="processed"]', { block: 'nearest', inline: 'nearest' }],
+        ]);
+        // And one below the window, which the reader had scrolled away from: left where it is.
+        page.document.activeElement = { ...seen, getBoundingClientRect: () => ({ top: 900, bottom: 920 }) };
+        page.update(renderFragments(view({ zone: 'Asia/Tokyo' })), [fakeStrip('sessions', 'processed', ['label', 'processed'], [])]);
+        assert.strictEqual(page.scrolledIntoView.length, 1);
         // The diagnostics' own header, which is no button, keeps its focus too.
         page.document.activeElement = { matches: (s: string) => s === '#diagnostics > summary', closest: () => null, getAttribute: () => null };
         page.update(renderFragments(view({ zone: 'Europe/Rome' })), []);
@@ -1472,6 +1508,44 @@ suite('usage page', () => {
         page.document.activeElement = header;
         page.update(renderFragments(view({ zone: 'Europe/Rome' })), [fakeStrip('sessions', 'processed', ['label', 'processed'], rows(15))]);
         assert.strictEqual(page.focused.at(-1), '#sessions > .page:nth-child(2) button[data-sort-key="processed"]');
+    });
+
+    test("a band's control the reader saw is brought back by itself, never its band, which can be taller than the window; a row's own, with its row", () => {
+        const scrolled: string[] = [];
+        const band = { classList: { contains: (name: string) => name === 'detail' }, scrollIntoView: () => scrolled.push('band') };
+        const row = { classList: { contains: () => false }, scrollIntoView: () => scrolled.push('row') };
+        const copy = { focus: () => undefined, closest: (s: string) => (s === 'tr' ? band : null), scrollIntoView: () => scrolled.push('copy') };
+        const twist = { focus: () => undefined, closest: (s: string) => (s === 'tr' ? row : null), scrollIntoView: () => scrolled.push('twist') };
+        const found = (selector: string) => (selector.startsWith('button[data-detail-action=') ? copy : selector.startsWith('button[data-detail=') ? twist : null);
+        const page = livePage(renderFragments(view()), [], [], {}, found);
+        const focusedOn = (attributes: Record<string, string>) => ({
+            matches: (s: string) => s === 'button',
+            closest: () => null,
+            getAttribute: (name: string) => attributes[name] ?? null,
+            getBoundingClientRect: () => ({ top: 300, bottom: 320 }),
+        });
+        page.document.activeElement = focusedOn({ 'data-detail-action': 'copy-session', 'data-band': 'ds0123456789ab' });
+        page.update(renderFragments(view({ zone: 'UTC' })), []);
+        page.document.activeElement = focusedOn({ 'data-detail': 'ds0123456789ab' });
+        page.update(renderFragments(view({ zone: 'Asia/Tokyo' })), []);
+        assert.deepStrictEqual(scrolled, ['copy', 'row']);
+    });
+
+    test('a restored control taller than the window, as a long list of limits in a short panel, stays where the reader left it; a shorter one is brought back', () => {
+        const scrolled: number[] = [];
+        let height = 1000;
+        const strip = { focus: () => undefined, closest: () => null, getBoundingClientRect: () => ({ top: 100, bottom: 100 + height }), scrollIntoView: () => scrolled.push(height) };
+        const page = livePage(renderFragments(view()), [], [], {}, selector => (selector === '#limits' ? strip : null));
+        page.document.activeElement = { matches: (s: string) => s === '.pages[id]', id: 'limits', closest: () => null, getAttribute: () => null, getBoundingClientRect: () => ({ top: 100, bottom: 400 }) };
+        page.update(renderFragments(view({ zone: 'UTC' })), []);
+        height = 300;
+        page.update(renderFragments(view({ zone: 'Asia/Tokyo' })), []);
+        assert.deepStrictEqual(scrolled, [300]);
+    });
+
+    test("a list's page turned by a swipe or the keys hands focus to its twin inside the tips' update: a tip kept at a header's (i) goes with it", () => {
+        const html = renderUsagePage('n0nce', "default-src 'none'", renderFragments(view()));
+        assert.ok(html.includes('if (again) { tips.update(() => again.focus({ preventScroll: true })); }'), "the hand-over taken for the reader's, which closes the tip");
     });
 
     test('a list with nothing to focus in it, Usage limits reached, keeps its focus across an update', () => {
@@ -1662,10 +1736,12 @@ suite('usage page', () => {
         assert.ok(body.includes(`data-action="nameAccount" data-agent="claude-code" data-account="${ID_B}" data-key="${ID_B}/" aria-label="Name Account 2"`));
         assert.strictEqual((body.match(/data-action="nameAccount"/g) ?? []).length, 2);
         // Why some record none: among the reasons, the Claude app, whose Claude Code writes no account record.
-        assert.ok(body.includes('Not recorded, of Claude Code: sessions whose transcripts record no account, as those Claude Code wrote before it recorded accounts, from version 2.1.318 or so, in November 2026, those run from the Claude app,'));
-        assert.ok(body.includes('and those Claude Code had deleted before this version first read them.'));
+        // What an account is, and why some record none, among the reasons the Claude app's, in the Accounts (i).
+        assert.ok(fragments.tips.includes('Not recorded, of Claude Code: sessions whose transcripts record no account, as those Claude Code wrote before it recorded accounts, from version 2.1.318 or so, in November 2026, those run from the Claude app,'));
+        assert.ok(fragments.tips.includes('and those Claude Code had deleted before this version first read them.'));
+        assert.ok(!body.includes('Not recorded, of Claude Code'), 'the note is still under the table');
         // Of one agent's accounts alone, no word of the other's.
-        assert.ok(!body.includes('A Codex account is'));
+        assert.ok(!fragments.tips.includes('A Codex account is'));
         // Sorted as the other tables, by the label as shown.
         assert.ok(body.includes('data-k-label="a@example.com (') && body.includes('data-k-label="Account 2"'));
     });
@@ -1877,7 +1953,7 @@ suite('usage page', () => {
         assert.deepStrictEqual([controls.rebuilt, controls.agentGroup, controls.agentsShown], [0, null, 2]);
     });
 
-    test("a session's account is on hover and in Copy; a limit says whose it is once there are two; one account's export says which", () => {
+    test("a session's account is in its details and in Copy; a limit says whose it is once there are two; one account's export says which", () => {
         const both = accountsReport({
             limitWindows: [
                 { provider: 'claude-code', account: KEY_A, limitType: 'five_hour', resetsAt: null, hits: 1, firstTs: Date.UTC(2026, 9, 9, 10), date: '2026-10-09' },
@@ -1888,7 +1964,7 @@ suite('usage page', () => {
         assert.ok(bandOf(view({ report: both }), 's', `claude-code\u0000${both.sessions[0].sessionId}`).includes('<dt>Account</dt><dd>Account 2 from 2026-10-09 10:00</dd>'), 'the session');
         assert.ok(fragments.body.includes('<li><span>Account 2: five hour limit, 2 requests refused from'));
         assert.ok(fragments.body.includes(`<li><span>a@example.com (${HOSTILE_ESCAPED}): five hour limit, 1 request refused`));
-        assert.ok(fragments.body.includes('Each for its whole account, whichever project hit them'));
+        assert.ok(fragments.tips.includes('Each for its whole account, whichever project hit them'));
         assert.deepStrictEqual([fragments.copy.header.at(-1), fragments.copy.rows[0]?.at(-1)], ['account', 'Account 2']);
         assert.ok(fragments.copy.notes.some(n => n.startsWith("account is the account a session's requests were made with")));
         // A session resumed under another account names both, the first used first.
@@ -1904,10 +1980,10 @@ suite('usage page', () => {
         assert.ok(copied.startsWith('a@example.com (') && copied.endsWith('; Account 2'), copied);
         // One account alone hit any, with others on the page: still whose.
         const one = renderFragments(view({ report: accountsReport({ limitWindows: [both.limitWindows[1]] }) }));
-        assert.ok(one.body.includes('<li><span>Account 2: five hour limit') && one.body.includes('Each for its whole account'));
+        assert.ok(one.body.includes('<li><span>Account 2: five hour limit') && one.tips.includes('Each for its whole account'));
         // One account chosen, or a history of one: no need to say whose.
         const chosen = renderFragments(view({ account: `${ID_B}/`, report: accountsReport({ account: `${ID_B}/`, limitWindows: [both.limitWindows[1]] }) }));
-        assert.ok(chosen.body.includes('<li><span>five hour limit') && chosen.body.includes('For the whole account, whichever project'));
+        assert.ok(chosen.body.includes('<li><span>five hour limit') && chosen.tips.includes('For the whole account, whichever project'));
         const alone = accountsReport({ limitWindows: [both.limitWindows[1]] });
         const single = renderFragments(view({ report: { ...alone, accountsSeen: alone.accountsSeen.slice(1, 2) } }));
         assert.ok(single.body.includes('<li><span>five hour limit'));
@@ -1944,13 +2020,41 @@ suite('usage page', () => {
         assert.deepStrictEqual(JSON.parse(JSON.stringify(page.posted.at(-1))).choice, { range: '7d', scope: 'all', agent: 'all', account: KEY_A });
     });
 
+    test("each (i) sits beside what it explains, its words in one tip a term, outside every region an update writes", () => {
+        const windows = [{ provider: 'claude-code' as const, account: 'none', limitType: 'five_hour', resetsAt: null, hits: 1, firstTs: Date.UTC(2026, 9, 9, 10), date: '2026-10-09' }];
+        const fragments = renderFragments(view({ report: accountsLikeReport({ sessions: manySessions(23), limitWindows: windows }) }));
+        const info = (key: string, about: string) => `<button type="button" class="info" data-info="${key}" aria-label="About ${about}" aria-describedby="tip-${key}">`;
+        assert.ok(fragments.body.includes(`tokens processed${info('processed', 'tokens processed')}`), fragments.body);
+        assert.ok(fragments.body.includes(`<div class="head-title"><h2>Usage limits reached</h2>${info('limits', 'Usage limits reached')}`));
+        assert.ok(fragments.body.includes(`<div class="head-title"><h2>Accounts</h2>${info('accounts', 'Accounts')}`));
+        // Active's, after its sort button, on each of the three pages, one tip for them all.
+        const active = `<th class="num" aria-label="Active" aria-sort="none"><span class="th-in"><button type="button" data-sort-key="active">Active</button>${info('active', 'Active')}`;
+        assert.strictEqual(fragments.body.split(active).length - 1, 3);
+        for (const key of ['processed', 'limits', 'accounts', 'active', 'not-recorded']) {
+            assert.strictEqual(fragments.tips.split(`id="tip-${key}"`).length - 1, 1, key);
+            assert.ok(!fragments.body.includes(`id="tip-${key}"`), `${key}'s tip in a region an update writes`);
+        }
+        // The account filter's: shown while an agent's sessions that record none are chosen, saying that agent's why.
+        assert.ok(fragments.controls.includes(`<span class="select-info" hidden>${info('not-recorded', 'Not recorded')}`));
+        const unrecorded = renderFragments(view({ account: 'codex:none', report: accountsLikeReport({ account: 'codex:none' }) }));
+        assert.ok(unrecorded.controls.includes(`<span class="select-info">${info('not-recorded', 'Not recorded')}`), unrecorded.controls);
+        assert.ok(unrecorded.tips.includes('Not recorded, of Codex: threads that record no account'));
+        // The tips after the page's regions; none before the page has data, or with no data to show.
+        const html = renderUsagePage('n0nce', "default-src 'none'", fragments);
+        assert.ok(/<div id="diagnostics-slot">[\s\S]*<\/div>\s*<div id="tips-slot"><div class="tip" id="tip-processed" role="tooltip" popover="manual">/.test(html));
+        // A header's (i), wrapped under its sort button in a narrow column, as far from it as beside it: a row gap, not 0.
+        assert.match(html, /\n\.th-in \{[^}]*\bgap: 4px;/);
+        assert.strictEqual(renderFragments(view({ status: 'off', report: undefined })).tips, '');
+    });
+
     test("another agent's limit, of no account, names none, and makes no page of one account say whose", () => {
         const claude = { provider: 'claude-code' as const, account: `${ID_B}/`, limitType: 'five_hour', resetsAt: null, hits: 2, firstTs: Date.UTC(2026, 9, 9, 11), date: '2026-10-09' };
         const codex = { provider: 'codex' as const, account: null, limitType: 'five_hour', resetsAt: null, hits: 1, firstTs: Date.UTC(2026, 9, 9, 11, 30), date: '2026-10-09' };
         const both = accountsReport({ limitWindows: [claude, codex] });
         // One account seen: neither line says whose.
-        const single = renderFragments(view({ report: { ...both, accountsSeen: both.accountsSeen.slice(1, 2) } })).body;
-        assert.ok(single.includes('<li><span>five hour limit, 2 requests refused') && single.includes('For the whole account, whichever project'), single);
+        const alone = renderFragments(view({ report: { ...both, accountsSeen: both.accountsSeen.slice(1, 2) } }));
+        const single = alone.body;
+        assert.ok(single.includes('<li><span>five hour limit, 2 requests refused') && alone.tips.includes('For the whole account, whichever project'), single);
         // Two seen: Claude Code's says whose; Codex's names no account, not even as one not recorded.
         const two = renderFragments(view({ report: both })).body;
         assert.ok(two.includes('<li><span>Account 2: five hour limit, 2 requests refused'), two);
@@ -2017,7 +2121,7 @@ suite('usage page', () => {
                 '<dt>Requests</dt><dd>3 in 7 days, 2026-10-09 10:00 to 2026-10-09 11:00 · active 2 h 5 min</dd>',
             ),
         );
-        assert.ok(body.includes("Active is a session's time between requests in this range, its subagents' included, leaving out every pause of over 15 minutes"));
+        assert.ok(fragments.tips.includes("<b>Active</b> is a session's time between requests in this range, its subagents' included, leaving out every pause of over 15 minutes"));
         assert.ok(!/>Span</.test(body) && !body.includes('first request to its last'));
         const active = fragments.copy.header.indexOf('active_minutes');
         assert.ok(active > 0);
@@ -2202,6 +2306,10 @@ suite('usage page, the details a row opens to', () => {
         // Five of its seven, the largest; two more, which Sessions lists.
         assert.strictEqual((band.match(/<li>/g) ?? []).length, 5);
         assert.ok(band.includes('…and 2 more in Sessions.'), band);
+        // One agent alone in it: none to share it with.
+        const alone = { ...project, agents: [{ provider: 'codex' as const, processed: 1_278 }] };
+        const one = renderDetails({ ...view({ report: report({ projects: [alone], sessions }) }), open: [id] })[id] ?? '';
+        assert.ok(one.includes('<dt>Folder</dt>') && !one.includes('<dt>Agents</dt>'), one);
     });
 
     test("Codex's threads that record none say why, in their own words, with no id and no Name…", () => {
@@ -2551,8 +2659,8 @@ suite('usage page, with two agents', () => {
             { key: 'a/', owner: { accountUuid: 'a', organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: null },
             { key: 'b/', owner: { accountUuid: 'b', organizationUuid: null }, sessions: 1, firstTs: 3, lastTs: 4, ordinal: 2, organizationOrdinal: 1, organizations: 1, plan: null },
         ];
-        const page = renderFragments(view({ agent: 'codex', report: both({ agent: 'codex', accountsSeen, limitWindows: [both().limitWindows[1]] }) })).body;
-        assert.ok(page.includes('For the whole account, whichever project hit them') && !page.includes('Each for its whole account'), page);
+        const codex = renderFragments(view({ agent: 'codex', report: both({ agent: 'codex', accountsSeen, limitWindows: [both().limitWindows[1]] }) }));
+        assert.ok(codex.tips.includes('For the whole account, whichever project hit them') && !codex.tips.includes('Each for its whole account'), codex.tips);
     });
 
     test("a sort kept by the Agent column is the table's own sort while one agent's page has no such column, and comes back with it", () => {
@@ -2606,7 +2714,7 @@ suite('usage page, with two agents', () => {
         assert.ok(codexBand.includes(`<dt>Workspace</dt><dd><span class="id">${codexOwner.organizationUuid}</span>`), codexBand);
         assert.ok(codexBand.includes('<dt>Plan</dt><dd>Pro 100, as Codex reported it as its newest thread began</dd>'), codexBand);
         assert.ok(page.includes('<div class="account-hint">Pro 100 · '), page);
-        assert.ok(page.includes('A Claude Code account is') && page.includes('A Codex account is the ChatGPT user and workspace a thread was created with'));
+        assert.ok(fragments.tips.includes('A Claude Code account is') && fragments.tips.includes('A Codex account is the ChatGPT user and workspace a thread was created with'));
         // Each agent's under its name; a label the other's reads alike says whose, as the closed select shows one option alone.
         assert.deepStrictEqual(
             fragments.choices?.account?.options.map(o => [o.value, o.label, o.group ?? null]),

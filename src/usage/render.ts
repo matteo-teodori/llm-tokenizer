@@ -20,6 +20,7 @@ import { createHash } from 'crypto';
 
 import { RANKED_BARS_CSS, THEME_TOKENS_CSS, rankedBars, type RankedValue } from '../charts';
 import { PAGE_TEXT_HELPERS, embed, escapeHtml } from '../html';
+import { INFO_TIP_CSS, INFO_TIP_SCRIPT, infoButton, infoTip, type InfoKey } from '../infoTip';
 import { formatNumber } from '../utils';
 import { ALL_ACCOUNTS, CODEX_NOT_RECORDED, NOT_RECORDED, accountKey, accountLabels, isNotRecorded, keyAgent, planName, shortUser, type AccountLabel } from './accounts';
 import type { UsageTotals } from './aggregate';
@@ -127,6 +128,8 @@ export interface PanelFragments {
     copy: { header: string[]; rows: string[][]; notes: string[] };
     /** Each open row's details, by id, as markup: those this post's report holds (see `renderDetails`). */
     details: Record<string, string>;
+    /** What each (i) of the page says, as markup: one tip a term, however many (i)s it has (see `tipsOf`). */
+    tips: string;
 }
 
 const RANGE_LABELS: Record<RangeKey, string> = { today: 'Today', '7d': '7 days', '30d': '30 days', coverage: 'Since' };
@@ -314,8 +317,11 @@ function controls(choices: Choices): string {
         `<button type="button" data-scope="${key}" aria-pressed="${choices.scope === key}">${label}</button>`;
     const option = (o: NonNullable<Choices['account']>['options'][number]) =>
         `<option value="${escapeHtml(o.value)}"${o.value === choices.account?.value && !o.disabled ? ' selected' : ''}${o.disabled ? ' disabled' : ''}>${escapeHtml(o.label)}</option>`;
+    // Its (i) says why, while an agent's sessions that record none are chosen: no table on the page does then.
     const filter = choices.account
-        ? `<select class="account-filter" data-account-filter aria-label="Account">${grouped(choices.account.options, option)}</select>`
+        ? `<select class="account-filter" data-account-filter aria-label="Account">${grouped(choices.account.options, option)}</select><span class="select-info"${
+              isNotRecorded(choices.account.value) ? '' : ' hidden'
+          }>${infoButton('not-recorded', 'Not recorded')}</span>`
         : '';
     const agents = choices.agent
         ? `<div class="segmented" role="group" aria-label="Agent">${choices.agent.options
@@ -521,7 +527,8 @@ function cacheReadPart(t: UsageTotals): string {
         return '';
     }
     const share = t.cacheRead / t.processed;
-    return ` · ${share < 0.01 ? 'under 1%' : cutPercent(share)} cache reads, the conversation each request sends again`;
+    // What they are is the (i)'s to say.
+    return ` · ${share < 0.01 ? 'under 1%' : cutPercent(share)} cache reads`;
 }
 
 function overview(report: UsageReport, view: PanelView): string {
@@ -537,7 +544,7 @@ function overview(report: UsageReport, view: PanelView): string {
     return `
     <header>
         <div class="hero-value">${prefix}${formatNumber(t.processed)}</div>
-        <div class="hero-meta">tokens processed${cacheReadPart(t)} · ${t.coverage.requests.toLocaleString('en-US')} requests · ${sessions.toLocaleString('en-US')} sessions</div>
+        <div class="hero-meta">tokens processed${infoButton('processed', 'tokens processed')}${cacheReadPart(t)} · ${t.coverage.requests.toLocaleString('en-US')} requests · ${sessions.toLocaleString('en-US')} sessions</div>
         ${
             t.provenance === 'partial'
                 ? `<p class="note">≥: ${t.coverage.incompleteRequests.toLocaleString('en-US')} requests did not report every counter, so this is a lower bound.</p>`
@@ -603,7 +610,7 @@ function pagesOf<T>(items: T[]): T[][] {
  * page. The page's script keeps the pager's line and buttons with the page in
  * view; as rendered, the first is.
  */
-function sectionHead(title: string, id: string, rows: number, options: { collapse?: boolean } = {}): string {
+function sectionHead(title: string, id: string, rows: number, options: { collapse?: boolean; info?: InfoKey } = {}): string {
     const pager =
         rows > PAGE_ROWS
             ? `<nav class="pager" data-pages="${id}" aria-label="${escapeHtml(title)}, by page">` +
@@ -613,7 +620,9 @@ function sectionHead(title: string, id: string, rows: number, options: { collaps
             : '';
     // Shown by the page's script while two or more of the list's rows are open.
     const collapse = options.collapse ? `<button type="button" class="collapse-all" data-collapse="${id}" hidden>Collapse All</button>` : '';
-    return `<div class="section-head"><h2>${escapeHtml(title)}</h2>${collapse ? `<div class="head-tools">${collapse}${pager}</div>` : pager}</div>`;
+    // A term's (i) beside its heading, never inside it, which a reader jumps between.
+    const heading = options.info ? `<div class="head-title"><h2>${escapeHtml(title)}</h2>${infoButton(options.info, title)}</div>` : `<h2>${escapeHtml(title)}</h2>`;
+    return `<div class="section-head">${heading}${collapse ? `<div class="head-tools">${collapse}${pager}</div>` : pager}</div>`;
 }
 
 /**
@@ -635,8 +644,7 @@ function limitWindows(report: UsageReport, view: PanelView): string {
     // sessions, each says whose, though one account alone hit any. Another
     // agent's, whose accounts are not told apart, names none.
     const labels = labelsOf(view);
-    const hitBy = new Set(windows.flatMap(w => (w.account === null ? [] : [w.account])));
-    const whose = hitBy.size > 1 || (hitBy.size > 0 && view.account === ALL_ACCOUNTS && report.accountsSeen.length > 1);
+    const whose = limitsWhose(report, view);
     // And which agent's, where the page holds more than one agent's sessions.
     const which = view.agent === 'all' && report.agentsSeen.length > 1;
     const prefix = (w: (typeof windows)[number]) => {
@@ -658,11 +666,20 @@ function limitWindows(report: UsageReport, view: PanelView): string {
     );
     return `
     <section class="panel" data-anchor="limits">
-        ${sectionHead('Usage limits reached', 'limits', windows.length)}
+        ${sectionHead('Usage limits reached', 'limits', windows.length, { info: 'limits' })}
         ${strip('limits', 'Usage limits reached', windows.length, pages)}
         ${report.omitted.limitWindows > 0 ? `<p class="truncation">…and ${report.omitted.limitWindows.toLocaleString('en-US')} earlier ones, not listed.</p>` : ''}
-        <p class="note">${whose ? 'Each for its whole account' : 'For the whole account'}, whichever project hit them, newest first.</p>
     </section>`;
+}
+
+/**
+ * Whether each limit says whose it is: where the page holds more than one
+ * account's sessions, though one account alone hit any. Another agent's,
+ * whose accounts are not told apart, names none.
+ */
+function limitsWhose(report: UsageReport, view: PanelView): boolean {
+    const hitBy = new Set(report.limitWindows.flatMap(w => (w.account === null ? [] : [w.account])));
+    return hitBy.size > 1 || (hitBy.size > 0 && view.account === ALL_ACCOUNTS && report.accountsSeen.length > 1);
 }
 
 interface Column {
@@ -677,6 +694,8 @@ interface Column {
      * among others (`inside`).
      */
     opener?: 'wrap' | 'inside';
+    /** Its (i), after its sort button, on every page's header: one tip for them all. */
+    info?: InfoKey;
 }
 
 interface TableRow {
@@ -692,7 +711,7 @@ interface TableRow {
  * own header, which sorts them all. A row with details opens to them, in a
  * band beneath it, from its opener column.
  */
-function table(id: string, title: string, columns: Column[], rows: TableRow[], initial: string): string {
+function table(id: string, title: string, columns: Column[], rows: TableRow[], initial: string, options: { info?: InfoKey } = {}): string {
     const opens = rows.some(r => r.detail !== undefined);
     const cell = (r: TableRow, c: number, html: string) => {
         const column = columns[c];
@@ -710,7 +729,12 @@ function table(id: string, title: string, columns: Column[], rows: TableRow[], i
         <thead><tr>${columns
             .map(
                 c =>
-                    `<th${c.numeric ? ' class="num"' : ''} aria-sort="${c.key === initial ? 'descending' : 'none'}"><button type="button" data-sort-key="${c.key}">${escapeHtml(c.label)}</button></th>`,
+                    // The sort button first: the page reads a header's sort from its first button.
+                    `<th${c.numeric ? ' class="num"' : ''}${c.info ? ` aria-label="${escapeHtml(c.label)}"` : ''} aria-sort="${c.key === initial ? 'descending' : 'none'}">${
+                        c.info
+                            ? `<span class="th-in"><button type="button" data-sort-key="${c.key}">${escapeHtml(c.label)}</button>${infoButton(c.info, c.label)}</span>`
+                            : `<button type="button" data-sort-key="${c.key}">${escapeHtml(c.label)}</button>`
+                    }</th>`,
             )
             .join('')}</tr></thead>`;
     const pages = pagesOf(rows).map(
@@ -724,7 +748,7 @@ function table(id: string, title: string, columns: Column[], rows: TableRow[], i
             )
             .join('')}</tbody></table>`,
     );
-    return `${sectionHead(title, id, rows.length, { collapse: opens })}
+    return `${sectionHead(title, id, rows.length, { collapse: opens, info: options.info })}
         ${strip(id, title, rows.length, pages, ` data-sort="${initial}" data-ascending="false"`)}`;
 }
 
@@ -792,7 +816,6 @@ function accounts(report: UsageReport, view: PanelView): string {
     const labels = labelsOf(view);
     const seen = new Map(report.accountsSeen.map(a => [a.key, a]));
     const current = new Set(report.currentAccounts);
-    const unrecorded = AGENT_ORDER.filter(agent => report.accounts.some(a => a.provider === agent && a.owner === null));
     return `
     <section class="panel" data-anchor="accounts">
         ${table(
@@ -828,21 +851,30 @@ function accounts(report: UsageReport, view: PanelView): string {
                 };
             }),
             'processed',
+            { info: 'accounts' },
         )}
         ${capNote(report.omitted.accounts, 'accounts')}
-        <p class="note">${[
-            agents.has('claude-code')
-                ? "A Claude Code account is the Claude account and organization a request was made with, as its session's transcript records it, its subagents' included: a session resumed under another account counts under each for its own requests, and one from before Claude Code recorded accounts under the first it records. Its name is the one Claude Code gave it while this history was kept, or the one you give it."
-                : '',
-            agents.has('codex')
-                ? "A Codex account is the ChatGPT user and workspace a thread was created with, as its record says, by id: a subagent's and a fork's are those they were started with. Codex records no other: a thread resumed under another account counts under the one that created it. It records no name either, which only its credentials hold, never opened here: an account is Account 1, 2… by first use, with the plan Codex reported as its newest thread began, until you name it."
-                : '',
-            ...unrecorded.map(agent => NOT_RECORDED_WHY[agent]),
-        ]
-            .filter(Boolean)
-            .join(' ')}</p>
     </section>`;
 }
+
+/** What an account is, of each agent whose accounts the table holds, and why its sessions that record none do: the Accounts (i)'s words. */
+function accountsTip(report: UsageReport): string {
+    const agents = new Set(report.accounts.map(a => a.provider));
+    const unrecorded = AGENT_ORDER.filter(agent => report.accounts.some(a => a.provider === agent && a.owner === null));
+    return [
+        agents.has('claude-code') ? CLAUDE_ACCOUNT : '',
+        agents.has('codex') ? CODEX_ACCOUNT : '',
+        ...unrecorded.map(agent => NOT_RECORDED_WHY[agent]),
+    ]
+        .filter(Boolean)
+        .map(text => `<p>${escapeHtml(text)}</p>`)
+        .join('');
+}
+
+const CLAUDE_ACCOUNT =
+    "A Claude Code account is the Claude account and organization a request was made with, as its session's transcript records it, its subagents' included: a session resumed under another account counts under each for its own requests, and one from before Claude Code recorded accounts under the first it records. Its name is the one Claude Code gave it while this history was kept, or the one you give it.";
+const CODEX_ACCOUNT =
+    "A Codex account is the ChatGPT user and workspace a thread was created with, as its record says, by id: a subagent's and a fork's are those they were started with. Codex records no other: a thread resumed under another account counts under the one that created it. It records no name either, which only its credentials hold, never opened here: an account is Account 1, 2… by first use, with the plan Codex reported as its newest thread began, until you name it.";
 
 /**
  * An account's cell: its label, the button that opens its details, whether
@@ -920,7 +952,7 @@ function sessions(report: UsageReport, view: PanelView): string {
                 { key: 'started', label: 'Started', width: agents ? '19%' : '22%', opener: 'wrap' },
                 ...(agents ? [{ key: 'agent', label: 'Agent', width: '13%' }] : []),
                 { key: 'label', label: 'Project' },
-                { key: 'active', label: 'Active', numeric: true, width: agents ? '11%' : '13%' },
+                { key: 'active', label: 'Active', numeric: true, width: agents ? '11%' : '13%', info: 'active' },
                 { key: 'requests', label: 'Requests', numeric: true, width: agents ? '11%' : '12%' },
                 { key: 'processed', label: 'Processed', numeric: true, width: agents ? '15%' : '17%' },
                 { key: 'compactions', label: 'Compactions', numeric: true, width: agents ? '13%' : '14%' },
@@ -953,9 +985,6 @@ function sessions(report: UsageReport, view: PanelView): string {
             'processed',
         )}
         ${capNote(report.omitted.sessions, 'sessions')}
-        <p class="note">Active is a session's time between requests in this range, its subagents' included, leaving out every pause of over ${
-            ACTIVE_PAUSE_MS / 60_000
-        } minutes: the agent and its tools at work, and your replies within that.</p>
     </section>`;
 }
 
@@ -1374,6 +1403,33 @@ export function renderDetails(view: PanelView, ids: readonly string[] = view.ope
     return details;
 }
 
+/**
+ * What each (i) says: one tip a term, in #tips-slot, outside every region
+ * an update writes, so that a tip open stays open through updates. Text
+ * only: a tip never holds a control.
+ */
+export function tipsOf(view: PanelView): string {
+    const report = view.report;
+    const limits = report && limitsWhose(report, view) ? 'Each for its whole account' : 'For the whole account';
+    // The account filter's Not recorded, of the agent whose it is.
+    const chosen: UsageProvider = keyAgent(view.account);
+    return [
+        infoTip(
+            'processed',
+            "<p><b>Processed</b> is everything a request sent or received: input, cache writes, cache reads and output.</p><p>Cache reads are the conversation each request sends again, which the cache serves: most of the total, as one prompt that makes dozens of model calls on a large context processes tens of millions.</p><p>A total marked ≥ is a lower bound: a request did not report every counter, or the records are still being read.</p>",
+        ),
+        infoTip('limits', `<p>${limits}, whichever project hit them, newest first.</p>`),
+        infoTip('accounts', report ? accountsTip(report) : ''),
+        infoTip(
+            'active',
+            `<p><b>Active</b> is a session's time between requests in this range, its subagents' included, leaving out every pause of over ${
+                ACTIVE_PAUSE_MS / 60_000
+            } minutes: the agent and its tools at work, and your replies within that.</p>`,
+        ),
+        infoTip('not-recorded', `<p>${escapeHtml(NOT_RECORDED_WHY[chosen])}</p>`),
+    ].join('');
+}
+
 /** The fragments for one post. */
 export function renderFragments(view: PanelView): PanelFragments {
     const empty = emptyState(view);
@@ -1395,6 +1451,7 @@ export function renderFragments(view: PanelView): PanelFragments {
         csv: csvRows(view),
         copy: copyRows(view),
         details: empty ? {} : renderDetails(view),
+        tips: empty ? '' : tipsOf(view),
     };
 }
 
@@ -1659,7 +1716,14 @@ table.page { table-layout: fixed; }
 .facts dd { margin: 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .empty-state ul { padding-left: 18px; }
-.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+${INFO_TIP_CSS}
+/* Where the page puts its (i)s: beside a heading, after a header's sort button, beside the account filter. */
+.head-title { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+/* Wrapped under its sort button in a narrow column, the (i) keeps 4 px from it too: a 24 px circle on it clears that target (WCAG 2.5.8). */
+.th-in { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%; }
+thead th.num .th-in { justify-content: flex-end; }
+.hero-meta .info { margin: -3px 0 -3px 2px; }
+.select-info[hidden] { display: none; }
 /* A row that opens: its first cell the button, a triangle drawn here, as
    Diagnostics' marker is; the whole row clicks; the open row marked as
    VS Code marks a list's selection, its band beneath it as a peek view is. */
@@ -1754,6 +1818,7 @@ body.vscode-high-contrast button[aria-pressed="true"] { outline: 1px solid var(-
 <div id="diagnostics-slot">${first.diagnostics}</div>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </div>
+<div id="tips-slot">${first.tips}</div>
 <script nonce="${nonce}">
 (function () {
     const vscode = acquireVsCodeApi();
@@ -1791,10 +1856,33 @@ body.vscode-high-contrast button[aria-pressed="true"] { outline: 1px solid var(-
     window.addEventListener('scroll', keep, { passive: true });
     document.addEventListener('toggle', keep, true);
 ${PAGE_TEXT_HELPERS}
+${INFO_TIP_SCRIPT}
     const controls = document.getElementById('choices');
     const statusLine = document.getElementById('status');
     const body = document.getElementById('body');
     const slot = document.getElementById('diagnostics-slot');
+    const tipsSlot = document.getElementById('tips-slot');
+    // An agent's sessions that record none: the account filter's (i) says why while one is chosen.
+    const UNRECORDED = ${embed([NOT_RECORDED, CODEX_NOT_RECORDED])};
+
+    /**
+     * The (i) a tip belongs to, found again after an update or a page turned:
+     * a header's on its list's page in view; else itself while it can be
+     * reached; else the first of its key that can.
+     */
+    function findTip(button, key) {
+        const strip = button.closest && button.closest('thead') ? button.closest('.pages[id]') : null;
+        const current = strip ? document.getElementById(strip.id) : null;
+        if (current) {
+            const page = pagesIn(current)[at[current.id] || 0];
+            const again = page ? page.querySelector('button.info[data-info="' + key + '"]') : null;
+            if (again) { return again; }
+        }
+        const reachable = b => b.isConnected && !(b.closest && (b.closest('[inert]') || b.closest('[hidden]')));
+        if (reachable(button)) { return button; }
+        return Array.from(document.querySelectorAll('button.info[data-info="' + key + '"]')).find(reachable) || null;
+    }
+    const tips = infoTips({ findAgain: findTip, live: () => document.getElementById('live') });
 
     /**
      * Where the reader is: the first section's heading, row's button or
@@ -2012,9 +2100,11 @@ ${PAGE_TEXT_HELPERS}
             const focused = document.activeElement;
             if (away && focused && page.contains(focused)) {
                 const key = focused.getAttribute && focused.getAttribute('data-sort-key');
-                const again = key && pages[index].querySelector('button[data-sort-key="' + key + '"]');
+                const info = focused.getAttribute && focused.getAttribute('data-info');
+                const again = (key && pages[index].querySelector('button[data-sort-key="' + key + '"]')) || (info && pages[index].querySelector('button[data-info="' + info + '"]'));
                 pages[index].inert = false;
-                if (again) { again.focus({ preventScroll: true }); }
+                // The page's own move, not the reader's: a tip kept at the (i) goes with it, and closes for none of it.
+                if (again) { tips.update(() => again.focus({ preventScroll: true })); }
             }
             page.inert = away;
         });
@@ -2031,6 +2121,8 @@ ${PAGE_TEXT_HELPERS}
             pager.querySelector('[data-page="previous"]').setAttribute('aria-disabled', String(index === 0));
             pager.querySelector('[data-page="next"]').setAttribute('aria-disabled', String(index >= pages.length - 1));
         }
+        // A tip on a header goes with its page.
+        tips.again();
         keep();
     }
 
@@ -2123,6 +2215,8 @@ ${PAGE_TEXT_HELPERS}
         controls.querySelectorAll('button[data-scope]').forEach(button => press(button, button.dataset.scope === next.scope));
         controls.querySelectorAll('button[data-agent-filter]').forEach(button => press(button, !!next.agent && button.dataset.agentFilter === next.agent.value));
         if (select && next.account) { updateSelect(select, next.account); }
+        const why = controls.querySelector('.select-info');
+        if (why) { why.hidden = !(next.account && UNRECORDED.includes(next.account.value)); }
         choices = next;
     }
 
@@ -2220,19 +2314,25 @@ ${PAGE_TEXT_HELPERS}
     });
 
     let shown = { status: null, body: null, diagnostics: null };
+    // The tips as the page first had them, which an update writes again only where they changed.
+    let shownTips = ${embed(first.tips)};
     function show(fragments) {
         // Focus is restored to the same control, found again by what it does,
         // and in which table: two share their sort keys.
         const focused = document.activeElement;
+        // Whether the reader saw it: one in view stays in view, though the
+        // update moved it, and one they scrolled away from is left there.
+        const box = focused && focused !== document.body && focused.getBoundingClientRect ? focused.getBoundingClientRect() : null;
+        const seen = !!box && box.bottom > 0 && box.top < window.innerHeight;
         let selector = () => null;
         if (focused && focused.matches('button')) {
-            const attribute = ['data-action', 'data-range', 'data-scope', 'data-agent-filter', 'data-sort-key', 'data-page', 'data-detail', 'data-collapse', 'data-detail-action'].find(a =>
+            const attribute = ['data-action', 'data-range', 'data-scope', 'data-agent-filter', 'data-sort-key', 'data-page', 'data-detail', 'data-collapse', 'data-detail-action', 'data-info'].find(a =>
                 focused.getAttribute(a),
             );
             // A header's button is found again on its list's page in view, once
             // the update is arranged, and a pager's in its pager: two lists
             // share their sort keys, and every page has a header.
-            const strip = attribute === 'data-sort-key' && focused.closest('.pages[id]');
+            const strip = (attribute === 'data-sort-key' || (attribute === 'data-info' && focused.closest('thead'))) && focused.closest('.pages[id]');
             const pager = attribute === 'data-page' && focused.closest('nav[data-pages]');
             // An account's Name… is found again by its row's key: every row
             // has one; an agent's Turn On or Choose Folder… by its agent.
@@ -2260,37 +2360,55 @@ ${PAGE_TEXT_HELPERS}
             selector = () => 'select[data-account-filter]';
         }
         // A region whose page has not changed is left as it is, focus and all;
-        // the open rows' bands go back before the page is drawn; and the
-        // reader stays where they were.
-        holdAnchor(() => {
-            showChoices(fragments);
-            if (fragments.status !== shown.status) { statusLine.innerHTML = fragments.status; }
-            if (fragments.body !== shown.body) { body.innerHTML = fragments.body; }
-            if (fragments.diagnostics !== shown.diagnostics) {
-                const open = document.getElementById('diagnostics');
-                const wasOpen = !!(open && open.open);
-                slot.innerHTML = fragments.diagnostics;
-                const details = document.getElementById('diagnostics');
-                if (details && wasOpen) { details.open = true; }
+        // the open rows' bands go back before the page is drawn; the reader
+        // stays where they were; and a tip open stays with its (i).
+        tips.update(() => {
+            holdAnchor(() => {
+                showChoices(fragments);
+                if (fragments.status !== shown.status) { statusLine.innerHTML = fragments.status; }
+                if (fragments.body !== shown.body) { body.innerHTML = fragments.body; }
+                if (fragments.diagnostics !== shown.diagnostics) {
+                    const open = document.getElementById('diagnostics');
+                    const wasOpen = !!(open && open.open);
+                    slot.innerHTML = fragments.diagnostics;
+                    const details = document.getElementById('diagnostics');
+                    if (details && wasOpen) { details.open = true; }
+                }
+                shown = { status: fragments.status, body: fragments.body, diagnostics: fragments.diagnostics };
+                exports = { csv: fragments.csv, copy: fragments.copy };
+                // A post rendered before a row was opened has none of its details: those kept stand.
+                Object.assign(contents, fragments.details || {});
+                if (fragments.tips !== shownTips) {
+                    tipsSlot.innerHTML = fragments.tips;
+                    shownTips = fragments.tips;
+                }
+                applyDetails();
+                arrange();
+            });
+            const restore = selector();
+            if (restore) {
+                const again = document.querySelector(restore);
+                if (again && again !== document.activeElement) {
+                    // On a page of its list that is not in view, as a row an
+                    // update moved: that page first, where it can take focus.
+                    const page = again.closest && again.closest('.pages > .page');
+                    if (page && page.inert) { turn(page.parentElement, pagesIn(page.parentElement).indexOf(page), false); }
+                    // Without scrolling to it: the reader may have scrolled away from what they last pressed.
+                    again.focus({ preventScroll: true });
+                    // Seen before, it is brought back the least way: a row's own control with its whole row, which
+                    // its focus ring marks; a band's alone, as a band can be taller than the window.
+                    if (seen) {
+                        const row = again.closest ? again.closest('tr') : null;
+                        const target = row && !row.classList.contains('detail') ? row : again;
+                        // One taller than the window, as a long list of limits in a short panel, stays where the reader left it.
+                        const box = target.getBoundingClientRect ? target.getBoundingClientRect() : null;
+                        if (!(box && box.bottom - box.top > window.innerHeight && box.bottom > 0 && box.top < window.innerHeight)) {
+                            target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+                        }
+                    }
+                }
             }
-            shown = { status: fragments.status, body: fragments.body, diagnostics: fragments.diagnostics };
-            exports = { csv: fragments.csv, copy: fragments.copy };
-            // A post rendered before a row was opened has none of its details: those kept stand.
-            Object.assign(contents, fragments.details || {});
-            applyDetails();
-            arrange();
         });
-        const restore = selector();
-        if (restore) {
-            const again = document.querySelector(restore);
-            if (again && again !== document.activeElement) {
-                // On a page of its list that is not in view, as a row an
-                // update moved: that page first, where it can take focus.
-                const page = again.closest && again.closest('.pages > .page');
-                if (page && page.inert) { turn(page.parentElement, pagesIn(page.parentElement).indexOf(page), false); }
-                again.focus();
-            }
-        }
         keep();
     }
 
@@ -2305,7 +2423,9 @@ ${PAGE_TEXT_HELPERS}
             if (twist && !selecting) { toggle(twist.dataset.detail); }
             return;
         }
-        if (button.dataset.detail) {
+        if (button.dataset.info) {
+            tips.press(button, e);
+        } else if (button.dataset.detail) {
             toggle(button.dataset.detail);
         } else if (button.dataset.collapse) {
             collapse(button.dataset.collapse);
@@ -2400,6 +2520,11 @@ ${PAGE_TEXT_HELPERS}
     // every other key, and this one too where nothing here takes it.
     document.addEventListener('keydown', e => {
         if (e.key !== 'Escape') { return; }
+        // A tip open takes Escape first.
+        if (tips.escape()) {
+            e.stopPropagation();
+            return;
+        }
         const focused = document.activeElement;
         const band = focused && focused.closest ? focused.closest('tr.detail') : null;
         const row = band ? band.previousElementSibling : null;
