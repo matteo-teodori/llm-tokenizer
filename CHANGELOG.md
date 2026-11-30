@@ -4,6 +4,105 @@ All notable changes to the "LLM Tokenizer" extension will be documented in this 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [2.6.0] - 2026-12-04
+
+### Added
+- **Codex's accounts.** Codex writes, from version 0.157, the ChatGPT user
+  and workspace each thread was created with, by id, in the first line of
+  its record. Each of Codex's responses and usage limits now counts under
+  its own thread's account: a subagent's or a fork's started under another
+  login under that one, and a thread resumed under another account under
+  the one that created it, as Codex records no other. Codex records no
+  name, which only its credentials hold, and those are never opened: an
+  account is *Account 1*, *2*… by first use, with the plan Codex reported
+  as its newest thread began, in Codex's own words, as *Account 2 (Pro
+  200)*, until **Name…** gives it a name of your own, kept by its user's id
+  in a new setting, **Codex Account Names**, which Settings Sync leaves out
+  as it does Claude Code's. Threads created before 0.157, signed in with an
+  API key or to another model provider, or imported from another agent,
+  are Codex's *Not recorded*. Each of Codex's records still there is read
+  again once, whole, to give its rows their account; one deleted since keeps
+  its tokens, as *Not recorded*, and Claude Code's are left as they are.
+- **A row opens to its details.** A row of Sessions, Projects or Accounts
+  opens, at a click anywhere on it or Enter on its first cell, to a band
+  beneath it, as the editor shows a thing's detail in place: a session's
+  agent, whole id and folder, each with a Copy, its requests and active time
+  in the range with when they began and ended, its accounts and when each
+  began, what it processed, every model it went through and its compactions;
+  a project's folder, its sessions, what it processed and its share, its
+  agents' shares, its accounts and its largest sessions; an account's agent,
+  where two agents' are listed, its ids, numbers and names, when it was
+  used, its other organizations or workspaces, its requests, sessions, what
+  it processed and its share, its projects and the usage limits it reached,
+  with **Show Only This Account**.
+  Several stay open, through updates, sorts, page turns, filters and the
+  panel hidden, until closed, **Collapse All**, or Escape in one. What a
+  row's hover said before, an id, an account, a span, models and compaction
+  sizes, is in its details, where a keyboard, a touch and a screen reader
+  reach it.
+- **Notes behind an (i).** What a term means is no longer a paragraph under
+  its section: an (i) beside the total's line, the **Usage limits reached**
+  and **Accounts** headings and the **Active** column, and beside the
+  account filter while sessions that record no account are chosen, opens a
+  tip with what that paragraph said, as the editor draws its own hovers: on
+  hover, on keyboard focus, or kept open by a click until Escape, a click
+  elsewhere or the (i) again. A screen reader reads it as the (i)'s
+  description.
+
+### Changed
+- **Export CSV… saves a file.** Both pages' **Export CSV** copied the CSV
+  to the clipboard. It now asks where to save it, with a name for what it
+  holds, as `agent-usage-codex-30d-2026-11-30.csv` or
+  `token-summary-<workspace>-<day>.csv`, in the folder of the last export,
+  else the workspace's first, else the home folder, and offers to open the
+  file or to show it in the system's file manager; one that cannot be
+  written says why. Agent Usage's is beside **Refresh**, out of
+  Diagnostics. **Copy** and **Copy Sessions** still copy to the clipboard.
+- **Accounts are every agent's.** With every agent's sessions, the account
+  filter lists each agent's accounts under its name, the Accounts table
+  says whose each is, and its shares are of every agent's tokens.
+- **Claude Code run from the Claude app records no account** (2.1.330 and
+  2.1.331, measured): its sessions stay *Not recorded*, and the page and
+  the README now say so among the reasons.
+- **Lists in a narrow panel.** A list too wide for its panel broke its words
+  and figures wherever they met its edge. Each now gives up, as the panel
+  narrows, the columns it needs least, which its rows' details show, and
+  keeps the rest whole: Sessions gives up Compactions, then Requests, Agent
+  and Active, writes when a session started on two lines, then gives up
+  Project; Projects gives up Share, then Sessions; Accounts, Share,
+  Sessions, then Agent; and in the narrowest panel each keeps what opens its
+  rows alone. A date no longer breaks at its hyphens, in a list, a row's
+  details or the line beside **Refresh**, and the range, agent and scope
+  buttons wrap whole. Nothing else runs past the panel's edge: a list's
+  pager and **Collapse All** go beneath its heading; an address, a file's
+  or a host's name breaks where it must, a time zone after its slashes;
+  Diagnostics' facts each go beneath its name, as a row's details' do; and
+  a long account name in the account filter ends in an ellipsis.
+- The off page says, for each agent, what its reading reads and shows,
+  that it keeps nothing of what was said and sends nothing anywhere, and
+  its **Turn On**; all of what it reads and keeps, as before, is under
+  **Everything it reads and keeps**.
+
+### Fixed
+- **Agent Usage comes back where it was.** Hidden and shown again, the page
+  came back at its top, every list on its first page and in its own order.
+  It now goes back to its scroll, each list's sort and page, its open
+  details and an open Diagnostics, and keeps the reader's place by the
+  heading or row nearest the window's top, which a banner coming in above
+  no longer moves, unless the page is at its very top.
+- Pressed buttons, as the range, the scope and the agent chosen, show in
+  High Contrast themes too.
+- A focused range, agent or scope button is ringed whole: the button after
+  it covered the ring's side, and a pressed one beside it, filled with the
+  ring's colour, hid it. A control Tab reaches at the window's edge comes
+  into view with its ring.
+- In a Windows contrast theme, the range, agent and scope chosen are
+  underlined: they looked like the others.
+- A usage limit counted where a read of a record of Codex before 0.145
+  ended, on a full window, is withdrawn once the response it was the
+  headers of follows, though Codex archived or compressed the record
+  before the next read.
+
 ## [2.5.0] - 2026-11-27
 
 ### Added
