@@ -896,15 +896,15 @@ function accountCell(
     id: string,
     row: AccountRow,
     label: AccountLabel | undefined,
-    seen: { firstTs: number | null; lastTs: number | null; plan: string | null } | null,
+    seen: { firstTs: number | null; lastTs: number | null } | null,
     current: boolean,
 ): string {
     const firstTs = seen?.firstTs ?? null;
     const lastTs = seen?.lastTs ?? null;
-    const plan = row.provider === 'codex' && seen?.plan ? planName(seen.plan) : null;
     const name = label?.label ?? labelOf(new Map(), row.key);
     const span = firstTs !== null && lastTs !== null ? `${view.formatDate(firstTs)} – ${view.formatDate(lastTs)}` : '';
-    const hint = [plan ?? '', span, row.projects.join(', ')].filter(Boolean).join(' · ');
+    // A Codex account's plan is in its label's brackets, and its details.
+    const hint = [span, row.projects.join(', ')].filter(Boolean).join(' · ');
     // Its account's id names it in its agent's setting; its key finds the
     // button again after an update, as one account's organizations share
     // the id.

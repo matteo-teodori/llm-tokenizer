@@ -2710,14 +2710,15 @@ suite('usage page, with two agents', () => {
         assert.ok(page.includes('>30.0%<') && page.includes('>70.0%<') && !page.includes('Shares are of'), page);
         const accountsTable = page.slice(page.indexOf('id="accounts"'), page.indexOf('data-anchor="projects"'));
         assert.ok(accountsTable.includes('data-sort-key="agent"') && accountsTable.includes('data-k-agent="Codex"'), accountsTable);
-        // Codex's, by its number and its plan as Codex names it; named in its own setting by its user's id; its ids and plan on hover.
+        // Codex's, by its number and its plan as Codex names it; named in its own setting by its user's id; its ids and plan in its details.
         assert.ok(page.includes('>Account 1 (Pro 100)</button>'), page);
         assert.ok(page.includes(`data-action="nameAccount" data-agent="codex" data-account="${codexOwner.accountUuid}" data-key="${codexKey}"`), page);
         const codexBand = bandOf(view({ report: both({ ...accounts, totals: totals(1_000) }), agentsOn: { 'claude-code': true, codex: true } }), 'a', codexKey);
         assert.ok(codexBand.includes(`<dt>ChatGPT user</dt><dd><span class="id">${codexOwner.accountUuid}</span>`), codexBand);
         assert.ok(codexBand.includes(`<dt>Workspace</dt><dd><span class="id">${codexOwner.organizationUuid}</span>`), codexBand);
         assert.ok(codexBand.includes('<dt>Plan</dt><dd>Pro 100, as Codex reported it as its newest thread began</dd>'), codexBand);
-        assert.ok(page.includes('<div class="account-hint">Pro 100 · '), page);
+        // Its plan said once, in its label: not again in the line beneath it.
+        assert.ok(!page.includes('<div class="account-hint">Pro 100'), page);
         assert.ok(fragments.tips.includes('A Claude Code account is') && fragments.tips.includes('A Codex account is the ChatGPT user and workspace a thread was created with'));
         // Each agent's under its name; a label the other's reads alike says whose, as the closed select shows one option alone.
         assert.deepStrictEqual(
