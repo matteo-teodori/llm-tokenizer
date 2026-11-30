@@ -4,9 +4,9 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { logoIcon } from '../../src/logo';
-import { emptyTotals } from '../../src/usage/aggregate';
+import { emptyTotals, localMinute } from '../../src/usage/aggregate';
 import type { ImportSummary } from '../../src/usage/importer';
-import { UsagePanel, openUsageSettings } from '../../src/usage/panel';
+import { UsagePanel, exportName, openUsageSettings } from '../../src/usage/panel';
 import type { PanelFragments } from '../../src/usage/render';
 import { buildReport, type RangeKey, type UsageReport } from '../../src/usage/report';
 import type { Reading, UsageService } from '../../src/usage/usageService';
@@ -490,10 +490,42 @@ suite('usage panel', () => {
         }
     });
 
+    test("Export CSV… asks where to save the file, named for what the page showed as it made the text, on the page's day", async () => {
+        const { service } = fakeService();
+        const window = vscode.window as unknown as Record<string, unknown>;
+        const original = window.showSaveDialog;
+        const asked: vscode.SaveDialogOptions[] = [];
+        window.showSaveDialog = (options: vscode.SaveDialogOptions) => (asked.push(options), Promise.resolve(undefined));
+        try {
+            UsagePanel.show(context, service, log);
+            await until(() => page.posted.length > 0 || page.pages.length > 1);
+            // Fourteen hours ahead of UTC and eleven behind: never one day,
+            // whatever this machine's clock says.
+            const zones = ['Pacific/Kiritimati', 'Pacific/Pago_Pago'];
+            const days = zones.map(zone => localMinute(Date.now(), zone).slice(0, 10));
+            page.send({ type: 'setRange', range: '30d' });
+            for (const zone of zones) {
+                page.send({ type: 'ready', zone });
+                page.send({ type: 'export', text: 'day,tokens' });
+                await until(() => asked.length === zones.indexOf(zone) + 1);
+            }
+            // What the page showed, though the panel has gone on to another range since.
+            page.send({ type: 'export', text: 'day,tokens', choice: { range: 'today', scope: 'workspace', agent: 'codex', account: 'all' } });
+            await until(() => asked.length === 3);
+            const all = { range: '30d', scope: 'all', agent: 'all', account: 'all' } as const;
+            assert.deepStrictEqual(
+                asked.map(options => path.basename(options.defaultUri?.path ?? '')),
+                [`${exportName(all, [], days[0])}.csv`, `${exportName(all, [], days[1])}.csv`, `agent-usage-codex-today-workspace-${days[1]}.csv`],
+            );
+        } finally {
+            window.showSaveDialog = original;
+        }
+    });
+
     test('each action the page can ask for does what it says, and nothing else', async () => {
-        // Copy and Export write the clipboard, which the editor does not let a
-        // test replace, and which is the developer's own: their messages are
-        // checked by parsePanelMessage's test instead.
+        // Copy writes the clipboard, which the editor does not let a test
+        // replace, and which is the developer's own: its message is checked
+        // by parsePanelMessage's test instead, and Export's file by its own.
         const { service } = fakeService();
         const ran: unknown[][] = [];
         const original = vscode.commands.executeCommand;

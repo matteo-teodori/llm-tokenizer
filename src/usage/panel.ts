@@ -12,13 +12,25 @@ import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 
+import { saveCsv } from '../exportFile';
 import { contentSecurityPolicy, createNonce } from '../html';
 import { logoIcon } from '../logo';
 import { modelById } from '../tokenizer/registry';
-import { ACCOUNT_PROVIDER, ALL_ACCOUNTS, MAX_GIVEN_NAME, accountLabels, givenNames, isAccountFilter, isAccountId, nameReplaces, showable } from './accounts';
+import {
+    ACCOUNT_PROVIDER,
+    ALL_ACCOUNTS,
+    MAX_GIVEN_NAME,
+    NOT_RECORDED,
+    accountLabels,
+    givenNames,
+    isAccountFilter,
+    isAccountId,
+    nameReplaces,
+    showable,
+} from './accounts';
 import { isTimeZone, localMinute } from './aggregate';
 import { AGENT_LABELS, renderFragments, renderUsagePage, type PanelFragments, type PanelView } from './render';
-import { AGENT_ORDER, RANGE_KEYS, type RangeKey, type UsageReport } from './report';
+import { AGENT_ORDER, RANGE_KEYS, type AccountSeen, type RangeKey, type UsageReport } from './report';
 import { codexSourceLabel, sourceLabel, tildePath } from './roots';
 import { CONFIG_SECTION } from './settings';
 import type { UsageProvider } from './types';
@@ -110,13 +122,68 @@ export type PanelMessage =
     | { type: 'setAccount'; account: string; choice: number }
     | { type: 'nameAccount'; account: string }
     | { type: 'copy'; text: string }
-    | { type: 'export'; text: string }
+    /** `choice`: what the page showed as it made the text, which the file's name says. */
+    | { type: 'export'; text: string; choice?: ExportChoice }
     | { type: 'turnOn'; agent: UsageProvider }
     | { type: 'openSettings' }
     | { type: 'chooseFolder'; agent: UsageProvider }
     | { type: 'clear' }
     | { type: 'showLog' }
     | { type: 'reloadWindow' };
+
+/** What an export holds: the range, scope, agent and account its page showed as it made the text. */
+export interface ExportChoice {
+    range: RangeKey;
+    scope: 'all' | 'workspace';
+    agent: UsageProvider | 'all';
+    /** ALL_ACCOUNTS, or one account's key. */
+    account: string;
+}
+
+/**
+ * The name an export proposes: what it holds, as
+ * `agent-usage-codex-30d-2026-11-30`. Every agent's names none, the whole
+ * history is `all`, this workspace's says so, and an account chosen is named
+ * by its number in the history, never by its label, which can be an email.
+ * `day` is the page's, in its zone.
+ */
+export function exportName(choice: ExportChoice, accounts: readonly AccountSeen[], day: string): string {
+    return [
+        'agent-usage',
+        ...(choice.agent === 'all' ? [] : [choice.agent]),
+        ...(choice.account === ALL_ACCOUNTS ? [] : [accountPart(choice.account, accounts)]),
+        choice.range === 'coverage' ? 'all' : choice.range,
+        ...(choice.scope === 'workspace' ? ['workspace'] : []),
+        day,
+    ].join('-');
+}
+
+/** An account in a file's name: `account-2`, its organization's number too where it has two, `not-recorded` for the sessions that record none. */
+function accountPart(key: string, accounts: readonly AccountSeen[]): string {
+    if (key === NOT_RECORDED) {
+        return 'not-recorded';
+    }
+    const seen = accounts.find(a => a.key === key);
+    if (!seen || seen.ordinal === null) {
+        // Not numbered yet, as its label shows it meanwhile: by the first digits of its id.
+        return `account-${key.slice(0, 8)}`;
+    }
+    return seen.organizations > 1 && seen.organizationOrdinal !== null ? `account-${seen.ordinal}-organization-${seen.organizationOrdinal}` : `account-${seen.ordinal}`;
+}
+
+/** An export's choice, checked field by field; undefined unless every field is one the page can show. */
+function exportChoice(raw: unknown): ExportChoice | undefined {
+    if (typeof raw !== 'object' || raw === null) {
+        return undefined;
+    }
+    const c = raw as Record<string, unknown>;
+    return RANGE_KEYS.includes(c.range as RangeKey) &&
+        (c.scope === 'all' || c.scope === 'workspace') &&
+        (c.agent === 'all' || isAgent(c.agent)) &&
+        isAccountFilter(c.account)
+        ? { range: c.range as RangeKey, scope: c.scope, agent: c.agent, account: c.account }
+        : undefined;
+}
 
 /** The message, checked field by field, or undefined for anything else. */
 export function parsePanelMessage(raw: unknown): PanelMessage | undefined {
@@ -143,8 +210,15 @@ export function parsePanelMessage(raw: unknown): PanelMessage | undefined {
         case 'nameAccount':
             return isAccountId(m.account) ? { type: 'nameAccount', account: m.account } : undefined;
         case 'copy':
-        case 'export':
             return typeof m.text === 'string' && m.text.length <= MAX_EXPORT_CHARS ? { type: m.type, text: m.text } : undefined;
+        case 'export': {
+            if (typeof m.text !== 'string' || m.text.length > MAX_EXPORT_CHARS) {
+                return undefined;
+            }
+            // A choice the page cannot have shown names nothing: the panel's own is used.
+            const choice = exportChoice(m.choice);
+            return choice ? { type: 'export', text: m.text, choice } : { type: 'export', text: m.text };
+        }
         case 'refresh':
         case 'openSettings':
         case 'clear':
@@ -327,11 +401,18 @@ export class UsagePanel implements vscode.Disposable {
                 await this.nameAccount(message.account);
                 return;
             case 'copy':
-            case 'export':
                 await vscode.env.clipboard.writeText(message.text);
-                void vscode.window.showInformationMessage(
-                    message.type === 'export' ? 'LLM Tokenizer: usage CSV copied to the clipboard.' : 'LLM Tokenizer: sessions copied to the clipboard.',
-                );
+                void vscode.window.showInformationMessage('LLM Tokenizer: sessions copied to the clipboard.');
+                return;
+            case 'export':
+                // Named for what the page showed as it made the text, which a
+                // choice made since may not have reached yet; dated in its zone.
+                await saveCsv({
+                    title: 'Export Agent Usage as CSV',
+                    name: exportName(message.choice ?? this.state, this.lastReport?.accountsSeen ?? [], localMinute(Date.now(), this.state.zone).slice(0, 10)),
+                    text: message.text,
+                    what: 'usage CSV',
+                });
                 return;
             case 'turnOn':
                 await turnOnUsage(message.agent);

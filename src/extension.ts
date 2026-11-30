@@ -6,6 +6,7 @@ import { TokenizerStore } from './tokenizer/tokenizerStore';
 import { findModel, defaultModel, MODELS, MODEL_ALIASES, type ModelInfo } from './tokenizer/registry';
 import { StatusBarManager, displayMode } from './statusbar';
 import { showMultiFileSummary } from './webview';
+import { rememberExportsIn } from './exportFile';
 import { formatNumber } from './utils';
 import {
     STORAGE_KEY,
@@ -108,6 +109,7 @@ export function activate(context: vscode.ExtensionContext): void {
     log = vscode.window.createOutputChannel('LLM Tokenizer', { log: true });
     context.subscriptions.push(log);
     extensionUri = context.extensionUri;
+    rememberExportsIn(context.globalState, log);
 
     const store = new TokenizerStore(context.globalStorageUri);
     tokenizer = new TokenizerService(path.join(context.extensionPath, 'out', 'worker.js'), store, log);

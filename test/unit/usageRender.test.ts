@@ -846,6 +846,19 @@ suite('usage page', () => {
         assert.ok(copied.split('\n').some(l => l.split('\t').length === 8 && l.includes(HOSTILE)), 'a session row lost its columns');
     });
 
+    test('Export CSV… sits beside Refresh, and says what the page showed as it made the text, which the file is named for', () => {
+        const fragments = renderFragments(view({ range: '30d', scope: 'workspace' }));
+        assert.ok(fragments.status.includes('<button type="button" data-action="export">Export CSV…</button>'), fragments.status);
+        assert.ok(!fragments.diagnostics.includes('data-action="export"'), 'Export CSV… is in two places');
+        const page = runPage(fragments);
+        page.click('export');
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.posted.at(-1))), {
+            type: 'export',
+            text: page.posted.at(-1)?.text,
+            choice: { range: '30d', scope: 'workspace', agent: 'all', account: 'all' },
+        });
+    });
+
     test('Copy guards formulas as the CSV does: pasted, a cell is read the same way', () => {
         const formula = '=HYPERLINK("https://example.com/?"&A1)';
         const session = { ...report().sessions[0], label: formula, sessionId: '+1' };
@@ -1526,6 +1539,12 @@ suite('usage page', () => {
         assert.ok(line.endsWith('(x =1+1)') && !line.includes(';'), line);
     });
 
+    test('an export names the account the page showed by its key, and the agent the page chose', () => {
+        const page = runPage(renderFragments(view({ account: KEY_A, report: accountsReport({ account: KEY_A }) })));
+        page.click('export');
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.posted.at(-1))).choice, { range: '7d', scope: 'all', agent: 'all', account: KEY_A });
+    });
+
     test("another agent's limit, of no account, names none, and makes no page of one account say whose", () => {
         const claude = { provider: 'claude-code' as const, account: `${ID_B}/`, limitType: 'five_hour', resetsAt: null, hits: 2, firstTs: Date.UTC(2026, 9, 9, 11), date: '2026-10-09' };
         const codex = { provider: 'codex' as const, account: null, limitType: 'five_hour', resetsAt: null, hits: 1, firstTs: Date.UTC(2026, 9, 9, 11, 30), date: '2026-10-09' };
@@ -1620,6 +1639,12 @@ suite('usage panel messages', () => {
             assert.deepStrictEqual(parsePanelMessage({ type: 'setAccount', account: 'all', choice }), { type: 'setAccount', account: 'all', choice: 0 }, String(choice));
         }
         assert.deepStrictEqual(parsePanelMessage({ type: 'nameAccount', account }), { type: 'nameAccount', account });
+        // An export says what its page showed, which names its file; a choice no page shows names nothing.
+        const choice = { range: 'today', scope: 'workspace', agent: 'codex', account: 'none' };
+        assert.deepStrictEqual(parsePanelMessage({ type: 'export', text: 'a', choice }), { type: 'export', text: 'a', choice });
+        for (const bad of [{ ...choice, range: 'forever' }, { ...choice, scope: 'x' }, { ...choice, agent: 'gemini' }, { ...choice, account: 'everyone' }, 'today', null]) {
+            assert.deepStrictEqual(parsePanelMessage({ type: 'export', text: 'a', choice: bad }), { type: 'export', text: 'a' }, JSON.stringify(bad));
+        }
         for (const bad of [
             null,
             'clear',

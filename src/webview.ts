@@ -1,6 +1,8 @@
 import * as vscode from 'vscode';
 
 import { ContextStatusResult, ProcessedFile, SkippedFile, IgnoredFile } from './types';
+import { localDate, safeNamePart, saveCsv } from './exportFile';
+import { isTimeZone, localMinute } from './usage/aggregate';
 import { contentSecurityPolicy, createNonce } from './html';
 import { logoIcon } from './logo';
 import {
@@ -12,6 +14,14 @@ import {
     type CountedFile,
 } from './summary/aggregate';
 import { renderSummary, type SummaryView } from './summary/render';
+
+/** The most a page may send to be saved: the usage page's limit, far past any summary's CSV. */
+const MAX_EXPORT_CHARS = 16 << 20;
+
+/** Today in the zone the page reported, the reader's own; this machine's, where it reported none it can read. */
+function readersDay(zone: unknown): string {
+    return typeof zone === 'string' && zone.length <= 100 && isTimeZone(zone) ? localMinute(Date.now(), zone).slice(0, 10) : localDate();
+}
 
 /**
  * Most files listed in the table.
@@ -131,10 +141,11 @@ export function showMultiFileSummary(config: MultiFileSummaryConfig, extensionUr
         if (typeof message !== 'object' || message === null) {
             return;
         }
-        const { command, path: requested, text } = message as {
+        const { command, path: requested, text, zone } = message as {
             command?: unknown;
             path?: unknown;
             text?: unknown;
+            zone?: unknown;
         };
 
         if (command === 'openFile' && typeof requested === 'string' && openable.has(requested)) {
@@ -142,13 +153,19 @@ export function showMultiFileSummary(config: MultiFileSummaryConfig, extensionUr
             return;
         }
 
-        if ((command === 'copy' || command === 'export') && typeof text === 'string') {
+        if (command === 'copy' && typeof text === 'string') {
             await vscode.env.clipboard.writeText(text);
-            void vscode.window.showInformationMessage(
-                command === 'export'
-                    ? 'LLM Tokenizer: CSV copied to the clipboard.'
-                    : 'LLM Tokenizer: file list copied to the clipboard.',
-            );
+            void vscode.window.showInformationMessage('LLM Tokenizer: file list copied to the clipboard.');
+        } else if (command === 'export' && typeof text === 'string' && text.length <= MAX_EXPORT_CHARS) {
+            const day = readersDay(zone);
+            // The workspace's name cut where it is long, never the day after it.
+            const workspace = safeNamePart(vscode.workspace.name ?? '', 80 - 'token-summary--'.length - day.length);
+            await saveCsv({
+                title: 'Export Token Summary as CSV',
+                name: ['token-summary', workspace, day].filter(Boolean).join('-'),
+                text,
+                what: 'token summary CSV',
+            });
         }
     });
 

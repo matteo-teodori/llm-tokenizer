@@ -209,6 +209,25 @@ suite('summary page', () => {
         assert.strictEqual(posted.at(-1)?.text, `'${name}\t9`);
     });
 
+    test("Export CSV… says it asks where to save, and sends the reader's zone, whose day the file is named for", () => {
+        const html = render({ files: [{ path: '/repo/a.ts', display: 'a.ts', tokens: 9 }] });
+        assert.ok(html.includes('<button id="csv" type="button">Export CSV…</button>'));
+        const script = /<script nonce="[^"]+">([\s\S]*)<\/script>/.exec(html)?.[1];
+        assert.ok(script);
+        const handlers: Record<string, () => void> = {};
+        const element = (id: string) => ({ value: '', hidden: false, innerHTML: '', addEventListener: (_type: string, fn: () => void) => (handlers[id] = fn) });
+        const posted: { command: string; text?: string; zone?: string }[] = [];
+        vm.runInNewContext(script, {
+            acquireVsCodeApi: () => ({ postMessage: (m: { command: string; text?: string; zone?: string }) => posted.push(m) }),
+            document: { getElementById: element, querySelectorAll: () => [] },
+        });
+        handlers.csv();
+        assert.deepStrictEqual(
+            [posted.at(-1)?.command, posted.at(-1)?.text, posted.at(-1)?.zone],
+            ['export', '"path","tokens"\n"a.ts","9"', Intl.DateTimeFormat().resolvedOptions().timeZone],
+        );
+    });
+
     test('escapes workspace-controlled text everywhere it appears', () => {
         // File and folder names are attacker-controlled: these are all legal
         // names on macOS and Linux, and the page runs with scripts enabled.

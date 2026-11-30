@@ -275,19 +275,22 @@ Code's alone.
   <img src="https://raw.githubusercontent.com/matteo-teodori/llm-tokenizer/main/docs/images/usage-status-dark.png" alt="The status item at 532.8K · 53%, and its tooltip: the Claude Code session's context, 532,842 of 1,000,000 tokens, the model, the last request, today's tokens in this workspace, and a click that shows Agent Usage">
 </picture>
 
-**Export CSV** copies to the clipboard, per day and model, every count a
-hand-made cost calculation needs: requests, input, cache writes (5-minute and
-1-hour), cache reads, output, thinking, web searches and fetches. Rows are apart
-by what a request's price depends on besides its model: its speed (`fast` is
-billed higher), where it ran (`us` is billed higher), and its prompt size (up to
-100,000 tokens, up to 200,000, or more: Claude Haiku 5.5 prices a request over
-100,000 higher). Its notes say how to read each of those. It gives no prices.
+**Export CSV…**, beside Refresh, saves a file where you choose, named for
+what it holds (`agent-usage-codex-30d-2026-11-30.csv`), with, per day and
+model, every count a hand-made cost calculation needs: requests, input, cache
+writes (5-minute and 1-hour), cache reads, output, thinking, web searches and
+fetches. Rows are apart by what a request's price depends on besides its model:
+its speed (`fast` is billed higher), where it ran (`us` is billed higher), and
+its prompt size (up to 100,000 tokens, up to 200,000, or more: Claude Haiku 5.5
+prices a request over 100,000 higher). Its notes say how to read each of those.
+It gives no prices.
 Rows are apart by agent too, `agent` leading: Codex's `input_tokens` are what
 is left of its input once its cached and cache-written tokens are taken out,
 as the API's are, and its reasoning tokens are `thinking_tokens`.
-**Copy Sessions** copies the sessions, with each one's agent, active minutes
-and account, for a spreadsheet. Both say in their notes which agent and which
-account they hold, when one is chosen.
+**Copy Sessions**, in Diagnostics, copies the sessions to the clipboard,
+with each one's agent, active minutes and account, for a spreadsheet. Both
+say in their notes which agent and which account they hold, when one is
+chosen.
 
 **What is kept, and where.** A database in this extension's own storage
 (the `claude-code-usage` folder in VS Code's global storage for LLM

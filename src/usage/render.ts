@@ -323,7 +323,7 @@ function controls(choices: Choices): string {
         ${filter}`;
 }
 
-/** Refresh, and the line that says when the page was refreshed and how new its newest record is. */
+/** Refresh and Export CSV…, and the line that says when the page was refreshed and how new its newest record is. */
 function status(view: PanelView): string {
     const report = view.report;
     const newest = report?.history.newest != null ? `newest record ${escapeHtml(view.formatTime(report.history.newest))}` : '';
@@ -333,8 +333,10 @@ function status(view: PanelView): string {
     const refresh = view.reading
         ? '<button type="button" data-action="refresh" aria-disabled="true">Reading…</button>'
         : '<button type="button" data-action="refresh">Refresh</button>';
+    // A file of what the range holds, saved where the reader chooses.
     return `
         ${refresh}
+        <button type="button" data-action="export">Export CSV…</button>
         <span class="muted">${[refreshed, newest].filter(Boolean).join(' · ')}${view.where ? ` · ${escapeHtml(view.where)}` : ''}</span>`;
 }
 
@@ -968,7 +970,6 @@ function diagnostics(view: PanelView): string {
         ${claude}${codex}
         <p class="actions">
             <button type="button" data-action="copy">Copy Sessions</button>
-            <button type="button" data-action="export">Export CSV</button>
             <button type="button" data-action="clear">Clear History…</button>
             <button type="button" data-action="showLog">Show Log</button>
         </p>
@@ -1650,7 +1651,14 @@ ${PAGE_TEXT_HELPERS}
         } else if (button.dataset.action === 'copy') {
             vscode.postMessage({ type: 'copy', text: lines(exports.copy, '\\t', pasteCell) });
         } else if (button.dataset.action === 'export') {
-            vscode.postMessage({ type: 'export', text: lines(exports.csv, ',', csv) });
+            // With what the page showed as it made the text: the file is named for that.
+            const choice = choices && {
+                range: choices.range,
+                scope: choices.scope,
+                agent: choices.agent ? choices.agent.value : 'all',
+                account: choices.account ? choices.account.value : ${embed(ALL_ACCOUNTS)},
+            };
+            vscode.postMessage({ type: 'export', text: lines(exports.csv, ',', csv), choice });
         } else if (button.dataset.action) {
             // Turn On and Choose Folder… are an agent's.
             vscode.postMessage(button.dataset.agent ? { type: button.dataset.action, agent: button.dataset.agent } : { type: button.dataset.action });
