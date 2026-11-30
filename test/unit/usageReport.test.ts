@@ -12,7 +12,7 @@ import { buildReport, ownerAt, rangeSince, rangeUntil, type RangeKey } from '../
 import { createHistory, currentHistory, publishHistory, resolveHistory } from '../../src/usage/historyFiles';
 import { SCHEMA_VERSION, UsageStore, loadSqlite } from '../../src/usage/store';
 import { PARSER_VERSION } from '../../src/usage/lines';
-import type { UsageRequest } from '../../src/usage/types';
+import type { SessionOwner, UsageRequest } from '../../src/usage/types';
 import { WorkerHost } from '../../src/workerHost';
 
 const FIXTURE_ROOT = path.join(__dirname, '..', '..', '..', 'test', 'fixtures', 'claude-config');
@@ -703,6 +703,18 @@ suite('usage report', () => {
         const report = queryReport(store, query());
         assert.deepStrictEqual([report.totals.coverage.requests, report.coverage.requests], [1, 1]);
         assert.strictEqual(queryReport(store, query()).coverage.requests, 2);
+    });
+
+    test("a report of Claude Code's alone, as the status item asks for every minute, reads no Codex account; every agent's does", () => {
+        const store = freshStore();
+        let reads = 0;
+        const uses = store.accountUses.bind(store);
+        store.accountUses = (provider, until) => (reads++, uses(provider, until));
+        queryReport(store, query({ agent: 'claude-code' }));
+        assert.strictEqual(reads, 0);
+        queryReport(store, query());
+        queryReport(store, query({ agent: 'codex' }));
+        assert.strictEqual(reads, 2);
     });
 
     test('limit windows are account-wide, never narrowed to the workspace', async () => {
@@ -1469,7 +1481,7 @@ suite('usage report', () => {
                     report.limitWindows.map(w => [w.provider, w.account]),
                     [
                         ['claude-code', keyA],
-                        ['codex', null],
+                        ['codex', 'codex:none'],
                     ],
                     order.join(),
                 );
@@ -1487,7 +1499,7 @@ suite('usage report', () => {
             }
         });
 
-        test('a limit of an agent whose accounts are not told apart keeps no account that records none past the cap of accounts seen', () => {
+        test("a limit of one agent's threads that record no account keeps no other agent's past the cap of accounts seen", () => {
             const id = (i: number) => `${String(i).padStart(8, '0')}-0000-4000-8000-000000000000`;
             // 201 accounts with a session each, then one session before the range that records none: past the cap of 200.
             const sessions = [
@@ -1498,7 +1510,7 @@ suite('usage report', () => {
             const report = buildReport({ sums: [], sessions, compactions: [], limitHits: [hit('codex')], coverage }, options);
             assert.deepStrictEqual(
                 [report.limitWindows.map(w => [w.provider, w.account]), report.accountsSeen.length, report.accountsSeen.some(a => a.key === 'none')],
-                [[['codex', null]], 200, false],
+                [[['codex', 'codex:none']], 200, false],
             );
         });
     });
@@ -1572,31 +1584,38 @@ suite('usage report', () => {
             compactions: [compaction('claude-code', 100), compaction('codex', 200)],
             limitHits: [hit('claude-code', A), hit('codex', null)],
             coverage: { start: t(1), newest: t(10), requests: 4, ahead: 0, files: 2, oversizeLines: 0, malformedLines: 0 },
+            codexAccounts: [{ owner: null, sessions: 1, firstTs: t(2), lastTs: t(10) }],
         };
         const options = { range: 'today' as const, zone: 'UTC', now: FIXTURE_NOW, scope: 'workspace' as const };
         const report = buildReport(input, options);
         const rows = Object.fromEntries(report.sessions.map(s => [s.provider, s]));
         assert.deepStrictEqual(
             [rows['claude-code'].activeMs, rows.codex.activeMs, rows['claude-code'].accounts, rows.codex.accounts],
-            [2 * 60_000, 8 * 60_000, [keyA], []],
+            [2 * 60_000, 8 * 60_000, [keyA], ['codex:none']],
         );
         assert.deepStrictEqual(
             [rows['claude-code'].compactions.map(c => c.preTokens), rows.codex.compactions.map(c => c.preTokens)],
             [[100], [200]],
         );
-        // One folder, two sessions; accounts are Claude Code's, and Codex's tokens are in none of them.
+        // One folder, two sessions; each agent's tokens are in its own accounts, Codex's here in its threads that record none.
         assert.deepStrictEqual([report.projects.length, report.projects[0].sessions, report.totals.input], [1, 2, 11]);
-        assert.deepStrictEqual(report.accounts.map(a => [a.key, a.sessions, a.totals.input]), [[keyA, 1, 1]]);
-        assert.deepStrictEqual(report.accountsSeen.map(a => [a.key, a.sessions]), [[keyA, 1]]);
-        // Each agent's limit is a window of its own, Codex's of no account.
+        assert.deepStrictEqual(
+            report.accounts.map(a => [a.key, a.provider, a.sessions, a.totals.input]),
+            [
+                ['codex:none', 'codex', 1, 10],
+                [keyA, 'claude-code', 1, 1],
+            ],
+        );
+        assert.deepStrictEqual(report.accountsSeen.map(a => [a.key, a.sessions]), [[keyA, 1], ['codex:none', 1]]);
+        // Each agent's limit is a window of its own, each of its own agent's account.
         assert.deepStrictEqual(
             report.limitWindows.map(w => [w.provider, w.account, w.hits]),
             [
                 ['claude-code', keyA, 1],
-                ['codex', null, 1],
+                ['codex', 'codex:none', 1],
             ],
         );
-        // An account chosen is Claude Code's: none of Codex's requests or limits are its, nor those that record none.
+        // An account chosen is its own agent's: none of the other's requests or limits are its, nor those that record none.
         const chosen = buildReport(input, { ...options, account: keyA });
         assert.deepStrictEqual(
             [chosen.totals.input, chosen.sessions.map(s => s.provider), chosen.limitWindows.map(w => w.provider)],
@@ -1604,6 +1623,100 @@ suite('usage report', () => {
         );
         const none = buildReport(input, { ...options, account: 'none' });
         assert.deepStrictEqual([none.totals.coverage.requests, none.sessions.length, none.limitWindows.length], [0, 0, 0]);
+        const codexNone = buildReport(input, { ...options, account: 'codex:none' });
+        assert.deepStrictEqual(
+            [codexNone.totals.input, codexNone.sessions.map(s => s.provider), codexNone.limitWindows.map(w => w.provider)],
+            [10, ['codex'], ['codex']],
+        );
+    });
+
+    test("Codex's tokens go to the account each of its rows records, never its session's at their time; two agents' accounts are apart, though their ids read the same", () => {
+        // A Claude account and a ChatGPT user whose id is spelled as that account's: two accounts.
+        const id = '00000000-0000-4000-8000-00000000000a';
+        const claude = { accountUuid: id, organizationUuid: null };
+        const user = { accountUuid: id, organizationUuid: 'ws' };
+        const helper = { accountUuid: 'user-helper', organizationUuid: null };
+        const t = (minute: number) => Date.UTC(2026, 9, 10, 11, minute);
+        const sum = (provider: 'claude-code' | 'codex', minute: number, input: number, owner: SessionOwner | null, sessionId = 'x') => ({
+            bucket: Math.floor(t(minute) / BUCKET_MS), provider, sessionId, model: 'm', variant: null, kind: 'main' as const, effort: null, speed: null,
+            inferenceGeo: null, promptSize: null, owner, requests: 1, completeRequests: 1, firstTs: t(minute), lastTs: t(minute), input,
+            cacheCreation: 0, cacheRead: 0, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, webSearchRequests: 0, webFetchRequests: 0,
+        });
+        const session = (provider: 'claude-code' | 'codex', sessionId: string, owners: { owner: typeof claude; sinceTs: number | null }[]) => ({
+            provider, sessionId, project: { kind: 'root' as const, path: '/repo' }, projectKey: 'root:/repo', inWorkspace: true,
+            firstTs: t(1), lastTs: t(10), owners, unownedHitTs: null, limitSpans: [], uses: [],
+        });
+        const input = {
+            // Codex's x: its root thread named no creator, a subagent began under the helper's login, then the user's thread.
+            sums: [sum('codex', 1, 1, null), sum('codex', 2, 10, helper), sum('codex', 3, 100, user), sum('claude-code', 4, 1000, claude, 'y')],
+            sessions: [session('codex', 'x', []), session('claude-code', 'y', [{ owner: claude, sinceTs: null }])],
+            compactions: [],
+            limitHits: [],
+            coverage: { start: t(1), newest: t(10), requests: 4, ahead: 0, files: 2, oversizeLines: 0, malformedLines: 0 },
+            codexAccounts: [
+                { owner: null, sessions: 1, firstTs: t(1), lastTs: t(1) },
+                { owner: helper, sessions: 1, firstTs: t(2), lastTs: t(2) },
+                // Used before the Claude account: still listed after it, each agent's together.
+                { owner: user, sessions: 1, firstTs: t(0), lastTs: t(3) },
+            ],
+            accountNumbers: new Map([
+                [`${id}/`, { ordinal: 1, organization: 1 }],
+                [`codex:${id}/ws`, { ordinal: 1, organization: 1 }],
+                ['codex:user-helper/', { ordinal: 2, organization: 1 }],
+            ]),
+            accountPlans: new Map([[`codex:${id}/ws`, 'plus']]),
+        };
+        const options = { range: 'today' as const, zone: 'UTC', now: FIXTURE_NOW, scope: 'all' as const };
+        const report = buildReport(input, options);
+        assert.deepStrictEqual(report.accounts.map(a => [a.key, a.provider, a.totals.input]), [
+            [`${id}/`, 'claude-code', 1000],
+            [`codex:${id}/ws`, 'codex', 100],
+            ['codex:user-helper/', 'codex', 10],
+            ['codex:none', 'codex', 1],
+        ]);
+        // The session lists each, the first used first.
+        assert.deepStrictEqual(report.sessions.find(s => s.provider === 'codex')?.accounts, ['codex:none', 'codex:user-helper/', `codex:${id}/ws`]);
+        // Seen by agent, then by number, each agent's that record none last; Codex's numbered and planned as the history says.
+        assert.deepStrictEqual(report.accountsSeen.map(a => [a.key, a.ordinal, a.plan, a.organizations]), [
+            [`${id}/`, 1, null, 1],
+            [`codex:${id}/ws`, 1, 'plus', 1],
+            ['codex:user-helper/', 2, null, 1],
+            ['codex:none', null, null, 0],
+        ]);
+        // One chosen is its own agent's requests alone; one agent chosen lists its own accounts alone.
+        assert.deepStrictEqual(buildReport(input, { ...options, account: `codex:${id}/ws` }).totals.input, 100);
+        assert.deepStrictEqual(buildReport(input, { ...options, account: `${id}/` }).totals.input, 1000);
+        assert.deepStrictEqual(
+            buildReport(input, { ...options, agent: 'claude-code' }).accountsSeen.map(a => a.key),
+            [`${id}/`],
+        );
+        assert.deepStrictEqual(
+            buildReport(input, { ...options, agent: 'codex' }).accountsSeen.map(a => a.key),
+            [`codex:${id}/ws`, 'codex:user-helper/', 'codex:none'],
+        );
+    });
+
+    test("a Codex user's two workspaces are one account's two, by its user, as a Claude account's organizations are", () => {
+        const t = (minute: number) => Date.UTC(2026, 9, 10, 11, minute);
+        const one = { accountUuid: 'user-a', organizationUuid: 'w1' };
+        const two = { accountUuid: 'user-a', organizationUuid: 'w2' };
+        const input = {
+            sums: [],
+            sessions: [],
+            compactions: [],
+            limitHits: [],
+            coverage: { start: t(1), newest: t(10), requests: 0, ahead: 0, files: 0, oversizeLines: 0, malformedLines: 0 },
+            codexAccounts: [
+                { owner: one, sessions: 1, firstTs: t(1), lastTs: t(1) },
+                { owner: two, sessions: 1, firstTs: t(2), lastTs: t(2) },
+            ],
+            accountNumbers: new Map([['codex:user-a/w1', { ordinal: 1, organization: 1 }]]),
+        };
+        const report = buildReport(input, { range: 'today', zone: 'UTC', now: FIXTURE_NOW, scope: 'all' });
+        assert.deepStrictEqual(report.accountsSeen.map(a => [a.key, a.ordinal, a.organizationOrdinal, a.organizations]), [
+            ['codex:user-a/w1', 1, 1, 2],
+            ['codex:user-a/w2', null, null, 2],
+        ]);
     });
 
     test('one agent chosen is the whole page, its limits and its CSV rows included; every agent seen is offered, whatever the range', () => {
@@ -2005,6 +2118,40 @@ suite('usage worker queries', () => {
         const z = session('z', Z, '2026-10-09T13:00:00Z');
         assert.strictEqual((await worker.send({ type: 'import', id: 0, storeFile, sources: [{ provider: 'claude-code', roots: [root] }], paths: [z] })).type, 'imported');
         assert.deepStrictEqual(await numbers(), { [`${Y}/`]: 1, [`${X}/`]: 2, [`${Z}/`]: 3 });
+    });
+
+    test("through the worker: Codex's accounts are numbered too, by first use, apart from Claude Code's, once this window has read the history whole", async () => {
+        const storeFile = path.join(tmp, 'store', 'usage.sqlite');
+        const home = path.join(tmp, 'codex');
+        const dir = path.join(home, 'sessions', '2026', '10', '09');
+        fs.mkdirSync(dir, { recursive: true });
+        const usage = { input_tokens: 10, cached_input_tokens: 0, output_tokens: 1, reasoning_output_tokens: 0, total_tokens: 11 };
+        const entry = (at: string, type: string, payload: object) => `${JSON.stringify({ timestamp: at, type, payload })}\n`;
+        const rollout = (thread: string, user: string, at: string) => {
+            const file = path.join(dir, `rollout-2026-10-09T10-00-00-${thread}.jsonl`);
+            fs.writeFileSync(
+                file,
+                entry(at, 'session_meta', { id: thread, session_id: thread, timestamp: at, cwd: '/repo', cli_version: '0.172.0', source: 'cli', creator_user_id: user, creator_account_id: 'ws' }) +
+                    entry(at, 'turn_context', { cwd: '/repo', model: 'gpt-5.5', effort: 'medium' }) +
+                    entry(at, 'token_usage_record', { thread_id: thread, turn_id: 't', session_id: thread, response_id: `resp-${thread}`, usage, turn_token_usage: usage, thread_token_usage: usage }),
+            );
+            return file;
+        };
+        // X's thread is read first, but Y's was first.
+        const x = rollout('019a0000-0000-7000-8000-00000000000a', 'user-X', '2026-10-09T12:00:00Z');
+        rollout('019a0000-0000-7000-8000-00000000000b', 'user-Y', '2026-10-09T10:00:00Z');
+        const worker = host();
+        const numbers = async () => {
+            const answer = await worker.send(ask(storeFile));
+            assert.ok(answer.type === 'report');
+            return Object.fromEntries(answer.report.accountsSeen.map(a => [a.key, a.ordinal]));
+        };
+        const sources = [{ provider: 'codex' as const, roots: [home] }];
+        assert.strictEqual((await worker.send({ type: 'import', id: 0, storeFile, sources, paths: [x] })).type, 'imported');
+        assert.deepStrictEqual(await numbers(), { 'codex:user-X/ws': null });
+        const whole = await worker.send({ type: 'import', id: 0, storeFile, sources });
+        assert.ok(whole.type === 'imported' && whole.summary && !whole.summary.cancelled, JSON.stringify(whole).slice(0, 200));
+        assert.deepStrictEqual(await numbers(), { 'codex:user-Y/ws': 1, 'codex:user-X/ws': 2 });
     });
 
     test('a history set aside is named once, by its file name, in the next answer', async () => {

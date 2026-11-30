@@ -9,8 +9,9 @@ import { totalsOf } from '../../src/usage/aggregate';
 import { createHistory, publishHistory, resolveHistory } from '../../src/usage/historyFiles';
 import { queryReport } from '../../src/usage/queries';
 import { ownerAt } from '../../src/usage/report';
-import { LEASE_TAKEOVER_MS, SCHEMA_VERSION, UsageStore, loadSqlite, type FileCheckpoint, type OpenResult } from '../../src/usage/store';
+import { CODEX_ACCOUNT_USES, LEASE_TAKEOVER_MS, SCHEMA_VERSION, UsageStore, loadSqlite, type FileCheckpoint, type OpenResult } from '../../src/usage/store';
 import { PARSER_VERSION } from '../../src/usage/lines';
+import { CODEX_ROWS_SINCE } from '../../src/usage/codex';
 import { UNRECORDED_MODEL } from '../../src/usage/modelIds';
 import { OWNERS_SINCE } from '../../src/usage/transcripts';
 import type { SessionOwner, UsageRequest } from '../../src/usage/types';
@@ -74,11 +75,31 @@ function ready(result: OpenResult): UsageStore {
  * or where it ran. The newest parser to hold the lease is where those builds
  * kept it.
  */
-function asSchema(file: string, schema: 1 | 2 | 3 | 4): void {
+/** Whether the history at `file` indexes Codex's requests by account (see `CODEX_ACCOUNT_USES`). */
+function codexUsesIndexed(file: string): boolean {
+    assert.ok(sqlite, 'this runtime has no node:sqlite');
+    const raw = new sqlite.DatabaseSync(file, { readOnly: true });
+    try {
+        return raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'requests_codex_uses'").get() !== undefined;
+    } finally {
+        raw.close();
+    }
+}
+
+function asSchema(file: string, schema: 1 | 2 | 3 | 4 | 5): void {
     assert.ok(sqlite, 'this runtime has no node:sqlite');
     const db = new sqlite.DatabaseSync(file);
-    // Schema 5 only added to schema 4, and schema 4 to schema 3.
-    const before5 = 'ALTER TABLE files DROP COLUMN reader_state;';
+    // Schemas 6 and 5 only added to the one before, and schema 4 to schema 3.
+    const before6 = 'DROP INDEX requests_codex_uses; ALTER TABLE accounts DROP COLUMN plan; ALTER TABLE accounts DROP COLUMN plan_ts;';
+    if (schema === 5) {
+        try {
+            db.exec(`BEGIN; ${before6} PRAGMA user_version = 5; COMMIT;`);
+        } finally {
+            db.close();
+        }
+        return;
+    }
+    const before5 = `${before6} ALTER TABLE files DROP COLUMN reader_state;`;
     if (schema === 4) {
         try {
             db.exec(`BEGIN; ${before5} PRAGMA user_version = 4; COMMIT;`);
@@ -228,7 +249,7 @@ suite('usage history store', () => {
         assert.strictEqual(store.generation(), 0);
         assert.match(store.storeId(), /^[0-9a-z]+-[0-9a-z]+$/);
         assert.ok(fs.existsSync(file));
-        assert.strictEqual(SCHEMA_VERSION, 5);
+        assert.strictEqual(SCHEMA_VERSION, 6);
     });
 
     test("a transcript's path is kept once, not in every request read from it", () => {
@@ -634,10 +655,10 @@ suite('usage history store', () => {
             const one = (sql: string) => Object.values(raw.prepare(sql).get() ?? {})[0];
             assert.strictEqual(one('SELECT count(*) FROM paths'), 4);
             assert.strictEqual(one("SELECT count(*) FROM requests WHERE typeof(file) != 'integer'"), 0);
-            // Nothing looked a request up by its request id.
+            // Nothing looked a request up by its request id; Codex's are indexed by account, as version 6 does.
             assert.deepStrictEqual(
                 raw.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'requests' AND sql IS NOT NULL ORDER BY name").all().map(r => r.name),
-                ['requests_file', 'requests_session', 'requests_ts'],
+                ['requests_codex_uses', 'requests_file', 'requests_session', 'requests_ts'],
             );
         } finally {
             raw.close();
@@ -1126,7 +1147,7 @@ suite('usage history store', () => {
             const raw = new sqlite.DatabaseSync(file);
             raw.exec(`
                 BEGIN;
-                DROP TRIGGER clear_accounts; DROP TABLE owner_changes; DROP TABLE accounts;
+                DROP TRIGGER clear_accounts; DROP TABLE owner_changes; DROP TABLE accounts; DROP INDEX requests_codex_uses;
                 ALTER TABLE requests DROP COLUMN owner; ALTER TABLE limit_hits DROP COLUMN owner;
                 ALTER TABLE sessions ADD COLUMN account_uuid TEXT; ALTER TABLE sessions ADD COLUMN organization_uuid TEXT;
                 ${shape}
@@ -1138,6 +1159,8 @@ suite('usage history store', () => {
 
             const again = ready(open());
             assert.deepStrictEqual(again.accountNames('claude-code').map(n => n.email), ['a@example.com'], name);
+            // Its requests have their owners again, and Codex's are indexed by them, which version 6 could not do before.
+            assert.ok(codexUsesIndexed(file), name);
             // session-a keeps its owner, where nothing else will say it; session-b's transcript is searched again instead.
             const owners = () => Object.fromEntries(again.sessions().map(s => [s.sessionId, s.owners]));
             assert.deepStrictEqual(owners(), { 'session-a': [{ owner: A, sinceTs: null }], 'session-b': [] }, name);
@@ -1309,7 +1332,7 @@ suite('usage history store', () => {
         const raw = new sqlite.DatabaseSync(file);
         raw.exec(`
             BEGIN;
-            DROP TRIGGER clear_accounts; DROP TABLE owner_changes; DROP TABLE accounts;
+            DROP TRIGGER clear_accounts; DROP TABLE owner_changes; DROP TABLE accounts; DROP INDEX requests_codex_uses;
             ALTER TABLE requests DROP COLUMN owner; ALTER TABLE limit_hits DROP COLUMN owner;
             ALTER TABLE sessions ADD COLUMN account_uuid TEXT; ALTER TABLE sessions ADD COLUMN organization_uuid TEXT;
             CREATE TABLE accounts (provider TEXT NOT NULL DEFAULT 'claude-code', account_uuid TEXT NOT NULL, organization_uuid TEXT NOT NULL,
@@ -1790,15 +1813,163 @@ suite('usage history store', () => {
         });
     });
 
+    test("a version 5 history gains each account's plan, none until a read reports one, with no backup or compaction, every row kept", () => {
+        const store = ready(open());
+        store.transaction(() => store.upsertRequests([req({ messageId: 'kept', owner: A })]));
+        store.close();
+        opened.length = 0;
+        asSchema(file, 5);
+        assert.ok(sqlite, 'this runtime has no node:sqlite');
+        const prototype = sqlite.DatabaseSync.prototype as unknown as { exec: (this: unknown, sql: string) => void };
+        const exec = prototype.exec;
+        const statements: string[] = [];
+        prototype.exec = function (this: unknown, sql: string) {
+            statements.push(sql);
+            exec.call(this, sql);
+        };
+        let migrated: UsageStore;
+        try {
+            migrated = ready(open());
+        } finally {
+            prototype.exec = exec;
+        }
+        assert.deepStrictEqual(statements.filter(sql => /VACUUM/.test(sql)), [], 'it only adds: nothing to back up or give back');
+        assert.deepStrictEqual(fs.readdirSync(path.dirname(file)).filter(name => name.includes('.bak-v')), []);
+        assert.deepStrictEqual([...migrated.requests()].map(r => [r.messageId, r.owner]), [['kept', A]]);
+        assert.deepStrictEqual([...migrated.accountPlans('claude-code')], []);
+        assert.ok(codexUsesIndexed(file), "Codex's requests not indexed by account");
+        const X = { accountUuid: 'user-x', organizationUuid: 'w' };
+        migrated.transaction(() => {
+            migrated.upsertRequests([req({ provider: 'codex', messageId: 'x', sessionId: 'sx', owner: X })]);
+            migrated.notePlan('codex', X, 'plus', 10);
+        });
+        assert.deepStrictEqual([...migrated.accountPlans('codex')], [['user-x/w', 'plus']]);
+    });
+
+    test("a Codex account's plan is its newest thread's first, whatever order its threads are read in", () => {
+        const store = ready(open());
+        const X = { accountUuid: 'user-x', organizationUuid: null };
+        store.transaction(() => {
+            store.upsertRequests([req({ provider: 'codex', messageId: 'x', sessionId: 'sx', owner: X })]);
+            store.notePlan('codex', X, 'pro', 20);
+            // An older thread read later.
+            store.notePlan('codex', X, 'plus', 10);
+        });
+        assert.deepStrictEqual([...store.accountPlans('codex')], [['user-x/', 'pro']]);
+        store.transaction(() => store.notePlan('codex', X, 'team', 30));
+        assert.deepStrictEqual([...store.accountPlans('codex')], [['user-x/', 'team']]);
+        assert.deepStrictEqual([...store.accountPlans('claude-code')], []);
+    });
+
+    test('a plan alone names no account: one no request or limit recorded gets no row, and none left unnumbered', () => {
+        const store = ready(open());
+        const X = { accountUuid: 'user-x', organizationUuid: 'w' };
+        const Y = { accountUuid: 'user-x', organizationUuid: 'v' };
+        store.transaction(() => {
+            store.upsertRequests([req({ provider: 'codex', messageId: 'x', sessionId: 'sx', owner: X })]);
+            // A thread stopped before its first response, in another workspace: its plan, and nothing it used.
+            store.notePlan('codex', Y, 'team', 20);
+            store.notePlan('codex', X, 'plus', 10);
+            store.numberAccounts('codex');
+        });
+        assert.deepStrictEqual([...store.accountPlans('codex')], [['user-x/w', 'plus']]);
+        assert.deepStrictEqual([...store.accountNumbers('codex').keys()], ['user-x/w']);
+        assert.strictEqual(store.hasUnnumberedAccounts('codex'), false);
+    });
+
+    test("Codex's accounts are numbered by what its rows record, by first use, apart from Claude Code's, and keep their numbers when its rows are forgotten and read again", () => {
+        const store = ready(open());
+        const t = (minute: number) => Date.UTC(2026, 10, 5, 10, minute);
+        const X = { accountUuid: 'user-x', organizationUuid: 'w' };
+        const Y = { accountUuid: 'user-y', organizationUuid: null };
+        const Z = { accountUuid: 'user-z', organizationUuid: null };
+        const ROLLOUT = '/codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-s.jsonl';
+        const rows = (first: SessionOwner, then: SessionOwner) => {
+            store.upsertRequests([
+                req({ provider: 'codex', messageId: 'r1', sessionId: 's1', file: ROLLOUT, timestamp: t(5), owner: first }),
+                req({ provider: 'codex', messageId: 'r0', sessionId: 's0', file: ROLLOUT, timestamp: t(0), owner: null }),
+            ]);
+            // Used first in a limit, before any request.
+            store.insertLimitHits([{ provider: 'codex', uuid: 'h', sessionId: 's2', timestamp: t(1), limitType: 'five_hour', resetsAt: null, owner: then }]);
+        };
+        store.transaction(() => rows(X, Y));
+        assert.strictEqual(store.hasUnnumberedAccounts('codex'), true);
+        store.transaction(() => store.numberAccounts('codex'));
+        const ordinals = () => Object.fromEntries([...store.accountNumbers('codex')].map(([key, n]) => [key, n.ordinal]));
+        assert.deepStrictEqual(ordinals(), { 'user-y/': 1, 'user-x/w': 2 });
+        assert.deepStrictEqual([store.hasUnnumberedAccounts('codex'), store.accountNumbers('claude-code').size], [false, 0]);
+        // Forgotten, as a newer parser does, and read again in another order: the numbers stay, and a newer account takes the next.
+        store.transaction(() => store.putFile({ ...checkpoint(ROLLOUT, 's1', CODEX_ROWS_SINCE - 1), provider: 'codex' }));
+        assert.strictEqual(store.transaction(() => store.forgetReadsBefore('codex', CODEX_ROWS_SINCE)), true);
+        store.transaction(() => {
+            rows(Y, X);
+            store.upsertRequests([req({ provider: 'codex', messageId: 'r9', sessionId: 's9', file: ROLLOUT, timestamp: t(9), owner: Z })]);
+            store.numberAccounts('codex');
+        });
+        assert.deepStrictEqual(ordinals(), { 'user-y/': 1, 'user-x/w': 2, 'user-z/': 3 });
+    });
+
+    test("each of Codex's accounts' uses: its sessions, and its first and last request or limit before the clock, those that record none as none", () => {
+        const store = ready(open());
+        const t = (minute: number) => Date.UTC(2026, 10, 5, 10, minute);
+        const X = { accountUuid: 'user-x', organizationUuid: 'w' };
+        store.transaction(() => {
+            store.upsertRequests([
+                req({ provider: 'codex', messageId: 'a', sessionId: 's1', timestamp: t(1), owner: X }),
+                req({ provider: 'codex', messageId: 'b', sessionId: 's2', timestamp: t(3), owner: X }),
+                req({ provider: 'codex', messageId: 'c', sessionId: 's3', timestamp: t(2), owner: null }),
+                // Dated past the clock: none of the uses yet.
+                req({ provider: 'codex', messageId: 'ahead', sessionId: 's4', timestamp: t(100), owner: X }),
+                // Another agent's, of an account that reads the same: never Codex's.
+                req({ provider: 'claude-code', messageId: 'claude', sessionId: 's1', timestamp: t(0), owner: X }),
+            ]);
+            store.insertLimitHits([{ provider: 'codex', uuid: 'h', sessionId: 's5', timestamp: t(4), limitType: 'five_hour', resetsAt: null, owner: X }]);
+        });
+        assert.deepStrictEqual(store.accountUses('codex', t(50)), [
+            { owner: X, sessions: 3, firstTs: t(1), lastTs: t(4) },
+            { owner: null, sessions: 1, firstTs: t(2), lastTs: t(2) },
+        ]);
+        // Claude Code's are numbered by its sessions' changes of owner, never by its rows: none here.
+        assert.deepStrictEqual(store.accountUses('claude-code', t(50)), []);
+    });
+
+    test("a history a build of 2.6.0 brought to version 6 before Codex's requests were indexed by account is indexed when opened", () => {
+        ready(open()).close();
+        opened.length = 0;
+        assert.ok(sqlite, 'this runtime has no node:sqlite');
+        const raw = new sqlite.DatabaseSync(file);
+        raw.exec('DROP INDEX requests_codex_uses');
+        raw.close();
+        assert.ok(!codexUsesIndexed(file));
+        ready(open()).close();
+        opened.length = 0;
+        assert.ok(codexUsesIndexed(file));
+    });
+
+    test("Codex's account uses are read from the index of its requests by account alone, with no statistics to steer the planner to it", () => {
+        ready(open()).close();
+        opened.length = 0;
+        assert.ok(sqlite, 'this runtime has no node:sqlite');
+        const raw = new sqlite.DatabaseSync(file, { readOnly: true });
+        try {
+            const plan = raw.prepare(`EXPLAIN QUERY PLAN ${CODEX_ACCOUNT_USES}`).all({ until: 1 }).map(row => String(row.detail));
+            assert.ok(plan.includes('SEARCH requests USING COVERING INDEX requests_codex_uses (provider=?)'), plan.join('\n'));
+            assert.strictEqual(raw.prepare("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'").get(), undefined);
+        } finally {
+            raw.close();
+        }
+    });
+
     test("an agent's accounts are numbered and named among its own, and what builds of 2.4.0 made before its release wrote is undone in Claude Code's files alone", () => {
         const store = ready(open());
         const t = (minute: number) => Date.UTC(2026, 10, 5, 10, minute);
         const X = { accountUuid: 'x', organizationUuid: null };
         const ROLLOUT = '/codex/sessions/2026/11/05/rollout-2026-11-05T10-00-00-s.jsonl';
         store.transaction(() => {
-            // Another agent's account, used first and numbered first among its own.
+            // Another agent's account, used first and numbered first among its
+            // own, by what its rows record: Codex's keep no change of owner.
             store.upsertSession('codex', { sessionId: 's', root: '/codex', cwd: null, cwdTs: null, projectDir: '', firstTs: t(1), lastTs: t(1) });
-            store.putOwnerChanges('codex', ROLLOUT, '', [change(0, X, t(1), 's')], new Map(), false);
+            store.upsertRequests([req({ provider: 'codex', messageId: 'first', sessionId: 's', file: ROLLOUT, timestamp: t(1), owner: X })]);
             store.rememberAccounts('codex', [{ ...X, email: 'x@example.com', organizationName: null }], 1);
             store.numberAccounts('codex');
             store.upsertSession('claude-code', { sessionId: 'session-a', root: '/root', cwd: null, cwdTs: null, projectDir: 'p', firstTs: t(2), lastTs: t(2) });
@@ -1834,7 +2005,7 @@ suite('usage history store', () => {
             Object.fromEntries(store.limitHits().map(h => [`${h.provider}:${h.uuid}`, h.owner?.accountUuid ?? null])),
         ];
         assert.strictEqual(store.transaction(() => store.undoPrereleasePasses()), false, 'only Claude Code files are such builds');
-        assert.deepStrictEqual(state(), [3, 3, 3, null, null, { 'codex:k': 'x' }, { 'codex:h': 'x', 'claude-code:hs': 'a' }]);
+        assert.deepStrictEqual(state(), [3, 3, 3, null, null, { 'codex:first': 'x', 'codex:k': 'x' }, { 'codex:h': 'x', 'claude-code:hs': 'a' }]);
 
         // Now one such build's pass over Claude Code's session-a: it alone is undone.
         store.transaction(() => {
@@ -1850,7 +2021,7 @@ suite('usage history store', () => {
             3,
             OWNERS_SINCE - 1,
             PARSER_VERSION,
-            { 'claude-code:c1': null, 'codex:k': 'x' },
+            { 'claude-code:c1': null, 'codex:first': 'x', 'codex:k': 'x' },
             { 'claude-code:ha': null, 'claude-code:hs': 'a', 'codex:h': 'x' },
         ]);
     });

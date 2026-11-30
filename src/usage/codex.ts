@@ -51,6 +51,17 @@
  *   as a subagent's first record is written just before its settings.
  *   The project is `session_meta.cwd`; a subagent's session is its root
  *   thread's (`session_id`, 0.142 on), else its parent's.
+ * - The account is the ChatGPT user and workspace the thread was created
+ *   with, which its first `session_meta` names from 0.157
+ *   (`creator_user_id`, `creator_account_id`): every response and limit in
+ *   the file is that account's. A subagent and a fork were each created
+ *   with the login of their own start, in files of their own; a resume
+ *   writes no `session_meta`, so a thread resumed under another login stays
+ *   its creator's, as Codex records no other. A thread from before 0.157,
+ *   an API key's, another model provider's or one Codex imported from
+ *   another agent names none. The plan its own first snapshot reports
+ *   (`rate_limits.plan_type`) is kept beside the account: the first, as a
+ *   resume under another login changes the later ones.
  * - A compaction is a `compacted` line the thread writes once it has
  *   answered, read from its first bytes, with no size, which Codex does not
  *   record. One before the thread's first response is the history a fork
@@ -97,29 +108,40 @@ import {
 import { UNRECORDED_MODEL } from './modelIds';
 import type { ReadResult, RootWalk } from './readers';
 import type { TranscriptFile } from './transcripts';
-import type { LimitHit, TranscriptKind, UsageProvider, UsageRequest } from './types';
+import type { LimitHit, SessionOwner, TranscriptKind, UsageProvider, UsageRequest } from './types';
 
 const PROVIDER: UsageProvider = 'codex';
 
 /**
- * The oldest parser whose rows of Codex's this one keeps. Where an older
- * one checkpointed any rollout, a pass of every file that reads Codex first
- * forgets all that was read of Codex's, and reads each rollout again whole
- * (see `UsageStore.forgetReadsBefore`): a compressed rollout read again only
- * replaces the rows whose keys it gives again, a rollout compressed since
- * it was read plain left its rows under a name that is gone, and a limit is
- * never replaced. No pass reads a rollout from such a checkpoint, which
- * stays for that pass to find: one a window not yet updated writes after
- * the forgetting, or one a pass of named files comes to first. While
- * Codex's reading is off, its rows stay as they are. Raising this forgets
- * the rows of rollouts removed since, and, until a pass reads them again,
- * those under a home the pass does not read. 6, the first parser that read
+ * The oldest parser whose rows of Codex's this one keeps, as they are keyed
+ * as this one keys them. Where an older one checkpointed any rollout, a pass
+ * of every file that reads Codex first forgets all that was read of Codex's,
+ * and reads each rollout again whole (see `UsageStore.forgetReadsBefore`): a
+ * compressed rollout read again only replaces the rows whose keys it gives
+ * again, a rollout compressed since it was read plain left its rows under a
+ * name that is gone, and a limit is never replaced. No pass reads a rollout
+ * from such a checkpoint, which stays for that pass to find: one a window
+ * not yet updated writes after the forgetting, or one a pass of named files
+ * comes to first. While Codex's reading is off, its rows stay as they are.
+ * Raising this forgets the rows of rollouts removed since, and, until a pass
+ * reads them again, those under a home the pass does not read: so only for
+ * rows under keys this reader no longer gives. 6, the first parser that read
  * them, ran in builds of 2.5.0 tried before its release: those made before
  * compactions were counted counted none, and the earliest gave a response
  * its effort, its model, a review's tokens and a limit otherwise than this
- * reader does.
+ * reader does. 7, 2.5.0's, keys them as this one does.
  */
-export const CODEX_ROWS_SINCE = 7;
+export const CODEX_KEYS_SINCE = 7;
+
+/**
+ * The oldest parser whose reads of a rollout this one does not read again.
+ * A rollout an older one read, from `CODEX_KEYS_SINCE` on, is read again
+ * whole, each of its rows replaced by key; one removed since keeps the rows
+ * read of it, as they were. 8, 2.6.0's, gives each response and limit its
+ * thread's account, which 7, 2.5.0's, kept none of: a thread whose rollout
+ * is gone stays Codex's Not recorded.
+ */
+export const CODEX_ROWS_SINCE = 8;
 
 /** A rollout's name: its creation time, its thread, a revert's own id, and whether it is compressed. */
 const ROLLOUT = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\.jsonl(\.zst)?$/i;
@@ -131,6 +153,13 @@ const ROLLOUT = /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-f]{8}-[0-9a
  * the child's own first response takes longer than this to come.
  */
 const COPY_PAUSE_MS = 1_000;
+
+/**
+ * A ChatGPT user's or workspace's id as Codex writes it: letters, digits,
+ * dashes and underscores, kept as written, case and all. Nothing else is
+ * kept: an account's key goes into the page's attributes and selectors.
+ */
+const CREATOR_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 
 /** Bounds on what is kept, so a hostile line cannot bloat the history. */
 const MAX_ID = 200;
@@ -235,6 +264,10 @@ interface RolloutState {
     forwarded: number[] | null;
     /** A pending limit counted at the end of a read, the file still written: withdrawn if a response follows it after all. */
     told: { uuid: string; ts: number; hit: RolloutState['hit'] } | null;
+    /** The ChatGPT user and workspace the thread was created with, as its first `session_meta` names them: every request's and limit's account. */
+    creator: SessionOwner | null;
+    /** The plan the thread's own first snapshot reported, and when. */
+    plan: { plan: string; ts: number } | null;
 }
 
 function freshState(file: TranscriptFile): RolloutState {
@@ -258,6 +291,8 @@ function freshState(file: TranscriptFile): RolloutState {
         opened: null,
         forwarded: null,
         told: null,
+        creator: null,
+        plan: null,
     };
 }
 
@@ -416,7 +451,9 @@ export function readRollout(file: TranscriptFile, previous: ReadCheckpoint | und
         result.restarted = !previous ? 'new' : compressed ? 'replaced' : restartReason(fd, state, previous, CODEX_ROWS_SINCE);
         const start = result.restarted === null ? (previous?.offset ?? 0) : 0;
         result.checkpoint.offset = start;
-        const reading = new Reading(file, result, stateOf(file, start > 0 ? previous?.readerState : null));
+        // Read again from the start: a limit counted where the last read ended stands only if this read counts it again.
+        const told = start === 0 && previous?.readerState ? stateOf(file, previous.readerState).told : null;
+        const reading = new Reading(file, result, stateOf(file, start > 0 ? previous?.readerState : null), told?.uuid ?? null);
         const use = (line: Buffer, offset: number) => reading.line(line, offset);
         const oversize = () => reading.oversize();
         const consumed = (offset: number) => {
@@ -446,6 +483,8 @@ class Reading {
         private readonly file: TranscriptFile,
         private readonly result: ReadResult,
         private readonly state: RolloutState,
+        /** A limit the read before counted where it ended, as `told` kept it, where this one reads the file again from its start. */
+        private readonly retold: string | null = null,
     ) {}
 
     finish(tail: string | null): ReadResult {
@@ -458,11 +497,22 @@ class Reading {
             this.settle();
             this.state.told = { uuid: pending.uuid, ts: pending.timestamp, hit };
         }
+        // One the read before counted, which the response it was the headers of has since shown was none.
+        if (this.retold !== null && !this.result.limitHits.some(h => h.uuid === this.retold)) {
+            this.result.withdrawnLimitHits?.push(this.retold);
+        }
         this.result.checkpoint.tailHash = tail;
         this.result.checkpoint.readerState = JSON.stringify(this.state);
         this.result.sessionId = this.state.session ?? this.state.thread;
         this.result.kind = this.state.kind;
         this.result.newestVersion = this.state.version;
+        // The plan is its account's, as the thread was created with it, once
+        // the thread has used the account: a response or a limit gave it its
+        // row, which a thread stopped before its first does not.
+        const { creator, plan } = this.state;
+        if (creator && plan && (this.state.responded || this.state.hit !== null)) {
+            this.result.plan = { owner: creator, plan: plan.plan, ts: plan.ts };
+        }
         return this.result;
     }
 
@@ -637,11 +687,36 @@ class Reading {
         this.state.session =
             root !== null && (root !== this.state.thread || this.state.kind === 'main' || parent === null) ? root : (parent?.toLowerCase() ?? this.state.thread);
         this.state.version = boundedString(payload.cli_version, MAX_VERSION) ?? this.state.version;
+        this.state.creator = this.creator(payload);
         const cwd = boundedString(payload.cwd, MAX_CWD);
         if (cwd) {
             this.result.firstCwd = cwd;
             this.result.firstCwdTs = ts;
         }
+    }
+
+    /**
+     * The account the thread was created with, from its own first
+     * `session_meta`: the ChatGPT user, and the workspace selected then,
+     * where Codex names them. A workspace with no user names no one, as only
+     * a login whose token carries no user writes. An id Codex could not have
+     * written is none, counted as a bad field.
+     */
+    private creator(payload: Record<string, unknown>): SessionOwner | null {
+        const id = (field: 'creator_user_id' | 'creator_account_id'): string | null => {
+            const value = payload[field];
+            if (value === undefined || value === null) {
+                return null;
+            }
+            if (typeof value === 'string' && CREATOR_ID.test(value)) {
+                return value;
+            }
+            this.count(`bad-field:${field}`);
+            return null;
+        };
+        const user = id('creator_user_id');
+        const workspace = id('creator_account_id');
+        return user === null ? null : { accountUuid: user, organizationUuid: workspace };
     }
 
     /**
@@ -804,7 +879,14 @@ class Reading {
      */
     private limit(snapshot: Record<string, unknown> | undefined, ts: number, fresh: boolean): void {
         if (fresh) {
-            // A response came: the snapshot before it was its headers', not a refusal.
+            // A response came: the snapshot before it was its headers', not a
+            // refusal. One a read counted where it ended, at that snapshot, is
+            // none either, wherever the record was then: Codex archives and
+            // compresses its records, and the limit's id is its thread's and
+            // its time, not its file's.
+            if (this.state.pending) {
+                this.result.withdrawnLimitHits?.push(this.state.pending.uuid);
+            }
             this.state.pending = null;
             const told = this.state.told;
             if (told) {
@@ -818,6 +900,11 @@ class Reading {
         }
         if (!snapshot || this.state.copy) {
             return;
+        }
+        // The thread's first plan: a resume under another login changes the later ones.
+        const plan = this.state.plan === null ? word(snapshot.plan_type) : null;
+        if (plan !== null && plan !== 'unknown') {
+            this.state.plan = { plan, ts };
         }
         const reached = word(snapshot.rate_limit_reached_type);
         const windows = [objectOf(snapshot.secondary), objectOf(snapshot.primary)].filter((w): w is Record<string, unknown> => w !== undefined);
@@ -844,7 +931,7 @@ class Reading {
             timestamp: ts,
             limitType: !reached || reached === 'rate_limit_reached' ? this.state.snapshot.limitType : (WORKSPACE_LIMITS[reached] ?? 'usage'),
             resetsAt: this.state.snapshot.resetsAt,
-            owner: null,
+            owner: this.state.creator,
         };
         if (reached) {
             this.confirm(hit);
@@ -913,7 +1000,7 @@ class Reading {
             return;
         }
         const { limitType, resetsAt } = this.state.snapshot ?? { limitType: 'usage', resetsAt: null };
-        this.confirm({ provider: PROVIDER, uuid: `${this.state.thread ?? ''}:${ts}`, sessionId, timestamp: ts, limitType, resetsAt, owner: null });
+        this.confirm({ provider: PROVIDER, uuid: `${this.state.thread ?? ''}:${ts}`, sessionId, timestamp: ts, limitType, resetsAt, owner: this.state.creator });
     }
 
     /**
@@ -992,7 +1079,7 @@ class Reading {
             file: this.file.path,
             byteOffset: offset,
             parserVersion: PARSER_VERSION,
-            owner: null,
+            owner: this.state.creator,
         };
         this.result.requests.push(request);
         if (!this.state.named && this.state.unnamed.length < MAX_UNNAMED) {

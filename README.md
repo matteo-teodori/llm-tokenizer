@@ -50,7 +50,7 @@ Stop copying and pasting into web calculators. Get precise counts right where yo
 - **Selection Counting**: Count only the text you highlighted
 - **Runs off the UI thread**: Tokenizing happens in a worker thread, so the editor never blocks
 - **Persistent Preferences**: Your model choice is remembered
-- **Agent usage (optional, off by default)**: how many tokens Claude Code and Codex processed, by day, project, session and model, and Claude Code's by account, read from their own records on your machine. See [Agent Usage](#agent-usage).
+- **Agent usage (optional, off by default)**: how many tokens Claude Code and Codex processed, by day, account, project, session and model, read from their own records on your machine. See [Agent Usage](#agent-usage).
 
 ### 🔒 Privacy
 **Your code never leaves your machine.** There is no telemetry and no network
@@ -74,6 +74,7 @@ session records, on this machine, and sends nothing anywhere.
 - `llm-tokenizer.claudeCodeAccountNames`: Names of your own for Claude accounts in Agent Usage, by account id (set with **Name…**)
 - `llm-tokenizer.enableCodexUsage`: Read Codex's session records to show its usage (off by default)
 - `llm-tokenizer.codexDataDirectory`: Codex's home folder, when `CODEX_HOME` is set where the editor does not see it
+- `llm-tokenizer.codexAccountNames`: Names of your own for Codex's accounts in Agent Usage, by ChatGPT user id (set with **Name…**)
 
 ## Supported Models
 
@@ -146,7 +147,7 @@ Open Settings (Ctrl/Cmd+,) and search for "LLM Tokenizer":
 - **Ignore Gitignored Files**: exclude `.gitignore` matches from counts (on by default)
 - **Enable Project Scan**: turn off workspace-wide counting on very large repositories
 - **Download Tokenizers**: allow the one-time download that makes counts exact
-- **Enable Claude Code Usage**, **Claude Code Data Directory**, **Show Claude Code Usage in Status Bar**, **Claude Code Account Names**, **Enable Codex Usage** and **Codex Data Directory**: see [Agent Usage](#agent-usage)
+- **Enable Claude Code Usage**, **Claude Code Data Directory**, **Show Claude Code Usage in Status Bar**, **Claude Code Account Names**, **Enable Codex Usage**, **Codex Data Directory** and **Codex Account Names**: see [Agent Usage](#agent-usage)
 
 ### Context Warnings
 - **Normal**: under 80% of the model's usable input limit
@@ -171,15 +172,15 @@ T, right-click the editor's title bar and choose **Hide 'Show Agent Usage'**.
 
 **The panel** shows today, the last 7 or 30 days, or everything since the
 history starts, for all projects or for this workspace, for every agent or
-one, and for every Claude account or one:
+one, and for every account or one:
 - tokens processed, split into input, cache writes, cache reads and output,
   with the share of it that was cache reads;
 - a column per day, in your time zone;
 - models, the main conversation against subagents and workflows, and effort;
-- the Claude accounts the requests were made with, projects and sessions,
-  sortable, each session with its active time, and the usage limits you
-  reached, newest first; a long list shows ten rows a page, and a swipe or
-  the ‹ › beside its heading turns the page;
+- the accounts the requests were made with, Claude's and ChatGPT's,
+  projects and sessions, sortable, each session with its active time, and
+  the usage limits you reached, newest first; a long list shows ten rows a
+  page, and a swipe or the ‹ › beside its heading turns the page;
 - once the history holds two agents' sessions, a filter beside the range,
   and, with every agent's, a By agent section with each one's share, the
   Sessions table and each usage limit saying whose it is;
@@ -234,12 +235,27 @@ the limit under the account that reached it; one from before Claude Code
 recorded accounts counts under the first account it records, its older
 requests included. Sessions whose transcripts record no account are *Not
 recorded*: those Claude Code wrote before it began
-recording accounts, around version 2.1.318 in November 2026, those signed in
-with an API key or through a cloud provider, and those whose transcripts
-Claude Code had deleted before this version first read the history.
-Accounts are Claude Code's: Codex's requests are in none of them, the
-Accounts table's shares are of Claude Code's tokens, and with Codex's alone
-the page has no account filter.
+recording accounts, around version 2.1.318 in November 2026, those run from
+the Claude app, whose Claude Code records none (as of version 2.1.331), those
+signed in with an API key or through a cloud provider, and those whose
+transcripts Claude Code had deleted before this version first read the
+history.
+
+Codex records, in the first line of each thread's record, the ChatGPT user
+and workspace the thread was created with, by id, from version 0.157 on:
+each of a Codex session's responses and limits counts under its own
+thread's, a subagent and a fork started under another login under that one.
+Codex records no other: a thread resumed under another account still counts
+under the one that created it. It records no name either, which only its
+credentials hold, and those are never opened: a Codex account is *Account
+1*, *2*… by first use, with the plan Codex reported as its newest thread
+began in brackets, as *Account 2 (Pro 200)*, until **Name…** gives it a name
+of your own, kept in **Codex Account Names** by its user's id. Threads that
+record no account are Codex's *Not recorded*: those created before Codex
+0.157, in September 2026, those signed in with an API key or to another model
+provider, and those Codex imported from another agent. An account is one
+agent's: with every agent's sessions, the account filter lists each agent's
+under its name, and the Accounts table says whose each is.
 
 **Codex.** Codex's command line, its editor extension and its desktop app
 all write their session records under Codex's home, `~/.codex` or
@@ -314,11 +330,14 @@ Of Codex's, the same database keeps:
 - each response's token counts, model, effort, time and Codex version, and
   its ids: response, session, and the subagent thread it came from;
 - the folder each session started in;
+- the ChatGPT user and workspace each thread was created with, by id, as its
+  record names them; for each its number in the history, and the plan Codex
+  reported as its newest thread began;
 - each session record's path, size, file id and how far it was read, with a
   hash of the last 64 bytes read and its running totals there, to read on
   from them;
 - when each compaction happened, and the usage limits reached, with when they
-  reset;
+  reset and the account that reached each, by id;
 - the window's process id and this machine's name, which each import writes
   so that two windows never import at once.
 
@@ -348,9 +367,10 @@ managed settings files, it keeps three `env` entries and nothing else:
 
 Of Codex's records it reads only the lines that count a response's tokens or
 name its model and effort, where a turn or a review begins and ends, where a
-history is compacted, the folder a session started in, and the usage limits
-reached: a response's content, a tool's output and a compacted history are
-never decoded. Codex's credentials, configuration, prompt history and
+history is compacted, the folder a session started in, the account a thread
+was created with and the plan Codex reported, and the usage limits reached: a
+response's content, a tool's output and a compacted history are never
+decoded. Codex's credentials, configuration, prompt history and
 databases are never opened.
 
 Its settings are machine settings, so a repository's settings cannot turn it
@@ -360,21 +380,22 @@ whichever profile is in use. Settings Sync leaves each of them out while LLM
 Tokenizer is installed in the profile whose settings hold it. Where it is not,
 add them to `settingsSync.ignoredSettings` to keep them on this machine: the
 names with LLM Tokenizer installed only in a profile other than Default, or in
-a remote window, where it runs on the remote; and all six
+a remote window, where it runs on the remote; and all seven
 (`llm-tokenizer.enableClaudeCodeUsage`,
 `llm-tokenizer.claudeCodeDataDirectory`,
 `llm-tokenizer.showClaudeCodeUsageInStatusBar`,
-`llm-tokenizer.claudeCodeAccountNames`, `llm-tokenizer.enableCodexUsage` and
-`llm-tokenizer.codexDataDirectory`) with it in a profile that uses another
-profile's settings. In a dev container, though, the container's settings can
-come from the repository's `devcontainer.json`.
+`llm-tokenizer.claudeCodeAccountNames`, `llm-tokenizer.enableCodexUsage`,
+`llm-tokenizer.codexDataDirectory` and `llm-tokenizer.codexAccountNames`)
+with it in a profile that uses another profile's settings. In a dev container,
+though, the container's settings can come from the repository's
+`devcontainer.json`.
 
 **Before uninstalling**, run **Clear Agent Usage History**: the editor
 may leave this extension's storage on disk after the extension is gone. The
 names you gave accounts stay in your settings until you remove **Claude Code
-Account Names**, and once LLM Tokenizer is gone Settings Sync no longer leaves
-them, or the usage settings, out: with Settings Sync on, remove them first, or
-add them to `settingsSync.ignoredSettings`.
+Account Names** and **Codex Account Names**, and once LLM Tokenizer is gone
+Settings Sync no longer leaves them, or the usage settings, out: with Settings
+Sync on, remove them first, or add them to `settingsSync.ignoredSettings`.
 
 ### What it counts, and what it cannot see
 
@@ -393,10 +414,16 @@ add them to `settingsSync.ignoredSettings`.
   wrong clock writes: they are kept, and counted once this clock reaches
   them.
 - The account of a session Claude Code wrote before it recorded accounts,
-  signed in with an API key or through a cloud provider, or whose transcript
-  Claude Code had deleted before this version read it: Not recorded. A
-  session from before then that was resumed since records the account it was
-  resumed with, and its older requests count under that one.
+  run from the Claude app, signed in with an API key or through a cloud
+  provider, or whose transcript Claude Code had deleted before this version
+  read it: Not recorded. A session from before then that was resumed since
+  records the account it was resumed with, and its older requests count under
+  that one.
+- The account of a Codex thread created before version 0.157, signed in with
+  an API key or to another model provider, or imported from another agent:
+  Not recorded; and that of a thread whose record was deleted before this
+  version read it again for its account. A thread resumed under another
+  account counts under the one that created it.
 - Codex's model before version 0.35, which its records never named: *Model
   not recorded*.
 - A Codex review before version 0.142, whose records name no session to count

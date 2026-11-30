@@ -22,10 +22,12 @@ import * as zlib from 'zlib';
  * transcripts.ts, beside `ROWS_SINCE`, the oldest of its parsers whose rows
  * it keeps: 6 is the first that reads Codex's rollouts too; its earliest
  * builds parsed a line up to 4 MiB, as 5 did, and the later only up to 2.
- * 7 is the first whose rows of Codex's are kept (see `CODEX_ROWS_SINCE`),
- * and parses a line only up to 2 MiB in every build.
+ * 7 is the first whose rows of Codex's are kept (see `CODEX_KEYS_SINCE`),
+ * and parses a line only up to 2 MiB in every build. 8 gives each of
+ * Codex's responses and limits the account its thread was created with,
+ * and reads Codex's rollouts again for it (see `CODEX_ROWS_SINCE`).
  */
-export const PARSER_VERSION = 7;
+export const PARSER_VERSION = 8;
 
 /** Bytes read at a time. */
 const CHUNK_BYTES = 1 << 20;

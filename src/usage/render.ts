@@ -19,7 +19,7 @@
 import { RANKED_BARS_CSS, THEME_TOKENS_CSS, rankedBars, type RankedValue } from '../charts';
 import { PAGE_TEXT_HELPERS, embed, escapeHtml } from '../html';
 import { formatNumber } from '../utils';
-import { ACCOUNT_PROVIDER, ALL_ACCOUNTS, NOT_RECORDED, accountLabels, type AccountLabel } from './accounts';
+import { ALL_ACCOUNTS, CODEX_NOT_RECORDED, NOT_RECORDED, accountLabels, isNotRecorded, keyAgent, planName, shortUser, type AccountLabel } from './accounts';
 import type { UsageTotals } from './aggregate';
 import { UNRECORDED_MODEL } from './modelIds';
 import { totalPrefix } from './provenance';
@@ -43,8 +43,10 @@ export interface PanelView {
     agent: UsageProvider | 'all';
     /** Which agents' reading is turned on. */
     agentsOn: Record<UsageProvider, boolean>;
-    /** The names you gave accounts, by account id, from the setting. */
+    /** The names you gave Claude Code's accounts, by account id, from their setting. */
     givenNames: Readonly<Record<string, string>>;
+    /** The names you gave Codex's accounts, by ChatGPT user id, from theirs. */
+    codexNames: Readonly<Record<string, string>>;
     zone: string;
     /** "on <host>" in a remote window, empty locally. */
     where: string;
@@ -94,8 +96,8 @@ export interface Choices {
     scope: 'all' | 'workspace';
     /** The text of the button for everything held: `Since` and the day the history starts. */
     since: string;
-    /** The account filter, where the page shows one. */
-    account: { value: string; options: { value: string; label: string; disabled?: true }[] } | null;
+    /** The account filter, where the page shows one; each agent's accounts under its name, where it holds two agents'. */
+    account: { value: string; options: { value: string; label: string; disabled?: true; group?: string }[] } | null;
     /** The agent filter, where the page shows one: once the history holds more than one agent's. */
     agent: { value: UsageProvider | 'all'; options: { value: UsageProvider | 'all'; label: string }[] } | null;
 }
@@ -159,15 +161,16 @@ function emptyState(view: PanelView): string | undefined {
                 <p class="actions"><button type="button" class="primary" data-action="turnOn" data-agent="claude-code">Turn On Claude Code</button></p>
                 <h3>Codex</h3>
                 <p>Turned on, LLM Tokenizer reads Codex's own session records, its command line's, its editor extension's and its desktop app's alike,
-                in the sessions and archived_sessions folders of its home (<code>~/.codex</code> by default), and shows how many tokens Codex processed: by day, project, session and model.
-                Of those records it reads only the lines that count a response's tokens or name its model and effort, where a turn or a review begins and ends, where a history is compacted, the folder a session started in, and the usage limits reached;
+                in the sessions and archived_sessions folders of its home (<code>~/.codex</code> by default), and shows how many tokens Codex processed: by day, account, project, session and model.
+                Of those records it reads only the lines that count a response's tokens or name its model and effort, where a turn or a review begins and ends, where a history is compacted, the folder a session started in, the account a thread was created with and the plan Codex reported, and the usage limits reached;
                 Codex's credentials, configuration, prompt history and databases are never opened.</p>
                 <p>Kept, in the same database:</p>
                 <ul>
                     <li>each response's token counts, model, effort, time and Codex version, and its ids: response, session, and the subagent thread it came from;</li>
                     <li>the folder each session started in;</li>
+                    <li>the ChatGPT user and workspace each thread was created with, by id, as its record names them; for each its number in the history, and the plan Codex reported as its newest thread began;</li>
                     <li>each session record's path, size, file id and how far it was read, with a hash of the last 64 bytes read and its running totals there, to read on from them;</li>
-                    <li>when each compaction happened, and the usage limits reached, with when they reset;</li>
+                    <li>when each compaction happened, and the usage limits reached, with when they reset and the account that reached each, by id;</li>
                     <li>the window's process id and this machine's name, which each import writes so that two windows never import at once.</li>
                 </ul>
                 <p>Never kept: prompts, responses, reasoning, tool inputs or output. Nothing is sent anywhere. The history outlives Codex's own records, compressed or deleted; Clear Agent Usage History removes it.</p>
@@ -277,8 +280,7 @@ function choicesOf(view: PanelView): Choices {
         range: view.range,
         scope: view.scope,
         since: `${RANGE_LABELS.coverage}${report?.coverage.start != null ? ` ${view.formatDate(report.coverage.start)}` : ''}`,
-        // Accounts are Claude Code's alone: none to choose among another agent's sessions.
-        account: view.agent !== 'all' && view.agent !== ACCOUNT_PROVIDER ? null : accountFilter(view),
+        account: accountFilter(view),
         agent: agentFilter(view),
     };
 }
@@ -303,13 +305,10 @@ function controls(choices: Choices): string {
         `<button type="button" data-range="${key}" aria-pressed="${choices.range === key}">${escapeHtml(key === 'coverage' ? choices.since : RANGE_LABELS[key])}</button>`;
     const scope = (key: 'all' | 'workspace', label: string) =>
         `<button type="button" data-scope="${key}" aria-pressed="${choices.scope === key}">${label}</button>`;
+    const option = (o: NonNullable<Choices['account']>['options'][number]) =>
+        `<option value="${escapeHtml(o.value)}"${o.value === choices.account?.value && !o.disabled ? ' selected' : ''}${o.disabled ? ' disabled' : ''}>${escapeHtml(o.label)}</option>`;
     const filter = choices.account
-        ? `<select class="account-filter" data-account-filter aria-label="Account">${choices.account.options
-              .map(
-                  o =>
-                      `<option value="${escapeHtml(o.value)}"${o.value === choices.account?.value && !o.disabled ? ' selected' : ''}${o.disabled ? ' disabled' : ''}>${escapeHtml(o.label)}</option>`,
-              )
-              .join('')}</select>`
+        ? `<select class="account-filter" data-account-filter aria-label="Account">${grouped(choices.account.options, option)}</select>`
         : '';
     const agents = choices.agent
         ? `<div class="segmented" role="group" aria-label="Agent">${choices.agent.options
@@ -321,6 +320,20 @@ function controls(choices: Choices): string {
         ${agents}
         <div class="segmented" role="group" aria-label="Scope">${scope('all', 'All projects')}${scope('workspace', 'This workspace')}</div>
         ${filter}`;
+}
+
+/** Options as markup, each run of one group's in an optgroup of its name. */
+function grouped<T extends { group?: string }>(options: readonly T[], option: (o: T) => string): string {
+    let markup = '';
+    let open: string | undefined;
+    for (const o of options) {
+        if (o.group !== open) {
+            markup += `${open !== undefined ? '</optgroup>' : ''}${o.group !== undefined ? `<optgroup label="${escapeHtml(o.group)}">` : ''}`;
+            open = o.group;
+        }
+        markup += option(o);
+    }
+    return markup + (open !== undefined ? '</optgroup>' : '');
 }
 
 /** Refresh and Export CSV…, and the line that says when the page was refreshed and how new its newest record is. */
@@ -347,17 +360,25 @@ function hasAccounts(report: UsageReport | undefined): report is UsageReport {
 
 /** Every account's label, by key: see accounts.ts. */
 function labelsOf(view: PanelView): Map<string, AccountLabel> {
-    return view.report ? accountLabels(view.report.accountsSeen, view.report.accountNames, view.givenNames) : new Map<string, AccountLabel>();
+    return view.report ? accountLabels(view.report.accountsSeen, view.report.accountNames, view.givenNames, view.codexNames) : new Map<string, AccountLabel>();
 }
 
-/** A key's label; one past the lists' caps, or no longer in the history, by the first digits of its account's id. */
+/** A key's label; one past the lists' caps, or no longer in the history, by the first characters of its account's id. */
 function labelOf(labels: Map<string, AccountLabel>, key: string): string {
-    return labels.get(key)?.label ?? (key === NOT_RECORDED ? 'Not recorded' : `Account ${key.slice(0, 8)}`);
+    const label = labels.get(key)?.label;
+    if (label !== undefined) {
+        return label;
+    }
+    if (isNotRecorded(key)) {
+        return 'Not recorded';
+    }
+    return keyAgent(key) === 'codex' ? `Account ${shortUser(key.slice(key.indexOf(':') + 1, key.indexOf('/')))}` : `Account ${key.slice(0, 8)}`;
 }
 
 /**
  * The account filter, once the history has seen two: every account by its
- * number, and the sessions that record none. One chosen that the history no
+ * number, and each agent's sessions that record none; both agents' under
+ * their names, where the page holds both. One chosen that the history no
  * longer holds, after a Clear, is still offered while it is.
  */
 function accountFilter(view: PanelView): Choices['account'] {
@@ -371,11 +392,23 @@ function accountFilter(view: PanelView): Choices['account'] {
         keys.push(view.account);
     }
     const more = report.omitted.accountsSeen;
+    const groups = new Set(keys.map(keyAgent)).size > 1;
+    // The closed select shows its option alone: a label that reads as one
+    // of the other agent's, as each one's Not recorded does, says whose.
+    const agentsOf = new Map<string, Set<UsageProvider>>();
+    for (const key of keys) {
+        const read = labelOf(labels, key).toLowerCase();
+        agentsOf.set(read, (agentsOf.get(read) ?? new Set<UsageProvider>()).add(keyAgent(key)));
+    }
+    const shown = (key: string) => {
+        const label = labelOf(labels, key);
+        return (agentsOf.get(label.toLowerCase())?.size ?? 0) > 1 ? `${label} · ${AGENT_LABELS[keyAgent(key)]}` : label;
+    };
     return {
         value: view.account,
         options: [
             { value: ALL_ACCOUNTS, label: 'All accounts' },
-            ...keys.map(key => ({ value: key, label: labelOf(labels, key) })),
+            ...keys.map(key => ({ value: key, label: shown(key), ...(groups ? { group: AGENT_LABELS[keyAgent(key)] } : {}) })),
             ...(more > 0 ? [{ value: '', label: `…and ${more.toLocaleString('en-US')} more, with fewer sessions`, disabled: true as const }] : []),
         ],
     };
@@ -668,6 +701,18 @@ function table(
 }
 
 /**
+ * Why an agent's sessions record no account, as the Accounts table and the
+ * account filter say. Claude Code's from what its transcripts hold,
+ * measured on 2.1.330 and 2.1.331 for its sessions run from the Claude app,
+ * whose transcripts hold no account record; Codex's from its source.
+ */
+export const NOT_RECORDED_WHY: Record<UsageProvider, string> = {
+    'claude-code':
+        'Not recorded, of Claude Code: sessions whose transcripts record no account, as those Claude Code wrote before it recorded accounts, from version 2.1.318 or so, in November 2026, those run from the Claude app, whose Claude Code records none (as of version 2.1.331), those signed in with an API key or through a cloud provider, and those Claude Code had deleted before this version first read them.',
+    codex: "Not recorded, of Codex: threads that record no account, as those Codex created before version 0.157, in September 2026, those signed in with an API key or to another model provider, and those it imported from another agent.",
+};
+
+/**
  * The accounts the range's tokens went through, with what tells each apart:
  * its name, when it was used, and in which projects. Shown once the history
  * has seen an account, and while every account is: one chosen is the whole
@@ -677,13 +722,14 @@ function accounts(report: UsageReport, view: PanelView): string {
     if (view.account !== ALL_ACCOUNTS || !report.accounts.some(a => a.owner !== null)) {
         return '';
     }
-    // A share of the tokens accounts hold: Claude Code's, another agent's being no account's.
-    const total = report.agents.find(a => a.provider === ACCOUNT_PROVIDER)?.totals.processed ?? report.totals.processed;
-    const others = report.agents.filter(a => a.provider !== ACCOUNT_PROVIDER && a.totals.processed > 0).map(a => AGENT_LABELS[a.provider]);
+    // Every request counted is in an account's row, or its agent's Not recorded.
+    const total = report.totals.processed;
+    const agents = new Set(report.accounts.map(a => a.provider));
+    const both = agents.size > 1;
     const labels = labelsOf(view);
     const seen = new Map(report.accountsSeen.map(a => [a.key, a]));
     const current = new Set(report.currentAccounts);
-    const unrecorded = report.accounts.some(a => a.owner === null);
+    const unrecorded = AGENT_ORDER.filter(agent => report.accounts.some(a => a.provider === agent && a.owner === null));
     return `
     <section class="panel">
         ${table(
@@ -691,17 +737,25 @@ function accounts(report: UsageReport, view: PanelView): string {
             'Accounts',
             [
                 { key: 'label', label: 'Account' },
-                { key: 'sessions', label: 'Sessions', numeric: true, width: '14%' },
-                { key: 'processed', label: 'Processed', numeric: true, width: '22%' },
+                ...(both ? [{ key: 'agent', label: 'Agent', width: '14%' }] : []),
+                { key: 'sessions', label: 'Sessions', numeric: true, width: both ? '12%' : '14%' },
+                { key: 'processed', label: 'Processed', numeric: true, width: both ? '20%' : '22%' },
                 { key: 'share', label: 'Share', numeric: true, width: '12%' },
             ],
             report.accounts.map(a => {
                 const label = labels.get(a.key);
                 const used = seen.get(a.key);
                 return {
-                    keys: { label: labelOf(labels, a.key), sessions: a.sessions, processed: a.totals.processed, share: a.totals.processed },
+                    keys: {
+                        label: labelOf(labels, a.key),
+                        ...(both ? { agent: AGENT_LABELS[a.provider] } : {}),
+                        sessions: a.sessions,
+                        processed: a.totals.processed,
+                        share: a.totals.processed,
+                    },
                     cells: [
-                        accountCell(view, a, label, used?.firstTs ?? null, used?.lastTs ?? null, current.has(a.key)),
+                        accountCell(view, a, label, used ?? null, current.has(a.key)),
+                        ...(both ? [escapeHtml(AGENT_LABELS[a.provider])] : []),
                         a.sessions.toLocaleString('en-US'),
                         processedCell(view, a.totals, a.models),
                         total > 0 ? cut(a.totals.processed / total, 1) : '—',
@@ -711,43 +765,62 @@ function accounts(report: UsageReport, view: PanelView): string {
             'processed',
         )}
         ${capNote(report.omitted.accounts, 'accounts')}
-        <p class="note">An account is the Claude account and organization a request was made with, as its session's transcript records it, its subagents' included: a session resumed under another account counts under each for its own requests, and one from before Claude Code recorded accounts under the first it records. Its name is the one Claude Code gave it while this history was kept, or the one you give it.${
-            unrecorded
-                ? ' Not recorded: sessions whose transcripts record no account, as those Claude Code wrote before it recorded accounts, from version 2.1.318 or so, in November 2026, those signed in with an API key or through a cloud provider, and those Claude Code had deleted before this version first read them.'
-                : ''
-        }${others.length > 0 ? ` Shares are of Claude Code's tokens: ${others.join(' and ')}'s are in no account here.` : ''}</p>
+        <p class="note">${[
+            agents.has('claude-code')
+                ? "A Claude Code account is the Claude account and organization a request was made with, as its session's transcript records it, its subagents' included: a session resumed under another account counts under each for its own requests, and one from before Claude Code recorded accounts under the first it records. Its name is the one Claude Code gave it while this history was kept, or the one you give it."
+                : '',
+            agents.has('codex')
+                ? "A Codex account is the ChatGPT user and workspace a thread was created with, as its record says, by id: a subagent's and a fork's are those they were started with. Codex records no other: a thread resumed under another account counts under the one that created it. It records no name either, which only its credentials hold, never opened here: an account is Account 1, 2… by first use, with the plan Codex reported as its newest thread began, until you name it."
+                : '',
+            ...unrecorded.map(agent => NOT_RECORDED_WHY[agent]),
+        ]
+            .filter(Boolean)
+            .join(' ')}</p>
     </section>`;
 }
 
 /**
  * An account's cell: its label, whether Claude Code is signed in to it now,
- * a button to name it, and, below, when it was used and in which projects,
- * which tell apart an account with no name. Every id and date on hover.
+ * a button to name it, and, below, a Codex account's plan, when it was used
+ * and in which projects, which tell apart an account with no name. Every id
+ * and date on hover.
  */
-function accountCell(view: PanelView, row: AccountRow, label: AccountLabel | undefined, firstTs: number | null, lastTs: number | null, current: boolean): string {
-    const name = label?.label ?? (row.owner ? `Account ${row.key.slice(0, 8)}` : 'Not recorded');
+function accountCell(view: PanelView, row: AccountRow, label: AccountLabel | undefined, seen: { firstTs: number | null; lastTs: number | null; plan: string | null } | null, current: boolean): string {
+    const codex = row.provider === 'codex';
+    const firstTs = seen?.firstTs ?? null;
+    const lastTs = seen?.lastTs ?? null;
+    const plan = codex && seen?.plan ? planName(seen.plan) : null;
+    const name = label?.label ?? labelOf(new Map(), row.key);
     const span = firstTs !== null && lastTs !== null ? `${view.formatDate(firstTs)} – ${view.formatDate(lastTs)}` : '';
-    const hint = [span, row.projects.join(', ')].filter(Boolean).join(' · ');
-    const title = row.owner
-        ? [
-              name,
-              label?.named && label.claudeName ? `Claude Code calls it ${label.claudeName}` : '',
-              current ? 'Claude Code is signed in to it now' : '',
-              `Account ${row.owner.accountUuid}`,
-              row.owner.organizationUuid ? `Organization ${row.owner.organizationUuid}` : 'No organization',
-              firstTs !== null && lastTs !== null ? `Used from ${view.formatTime(firstTs)} to ${view.formatTime(lastTs)}` : '',
-              row.projects.length > 0 ? `In ${row.projects.join(', ')}` : '',
-          ]
-        : [
-              'Sessions whose transcripts record no account',
-              firstTs !== null && lastTs !== null ? `Used from ${view.formatTime(firstTs)} to ${view.formatTime(lastTs)}` : '',
-              row.projects.length > 0 ? `In ${row.projects.join(', ')}` : '',
-          ];
-    // Its account's id names it in the setting; its key finds the button
-    // again after an update, as one account's organizations share the id.
+    const hint = [plan ?? '', span, row.projects.join(', ')].filter(Boolean).join(' · ');
+    const used = [
+        firstTs !== null && lastTs !== null ? `Used from ${view.formatTime(firstTs)} to ${view.formatTime(lastTs)}` : '',
+        row.projects.length > 0 ? `In ${row.projects.join(', ')}` : '',
+    ];
+    const title = !row.owner
+        ? [codex ? 'Threads that record no account' : 'Sessions whose transcripts record no account', ...used]
+        : codex
+          ? [
+                name,
+                `ChatGPT user ${row.owner.accountUuid}`,
+                row.owner.organizationUuid ? `Workspace ${row.owner.organizationUuid}` : 'No workspace',
+                plan ? `Plan ${plan}, as Codex reported it as its newest thread began` : '',
+                ...used,
+            ]
+          : [
+                name,
+                label?.named && label.claudeName ? `Claude Code calls it ${label.claudeName}` : '',
+                current ? 'Claude Code is signed in to it now' : '',
+                `Account ${row.owner.accountUuid}`,
+                row.owner.organizationUuid ? `Organization ${row.owner.organizationUuid}` : 'No organization',
+                ...used,
+            ];
+    // Its account's id names it in its agent's setting; its key finds the
+    // button again after an update, as one account's organizations share
+    // the id.
     const verb = label?.named ? 'Rename' : 'Name';
     const button = row.owner
-        ? `<button type="button" class="name" data-action="nameAccount" data-account="${escapeHtml(row.owner.accountUuid)}" data-key="${escapeHtml(
+        ? `<button type="button" class="name" data-action="nameAccount" data-agent="${row.provider}" data-account="${escapeHtml(row.owner.accountUuid)}" data-key="${escapeHtml(
               row.key,
           )}" aria-label="${escapeHtml(`${verb} ${name}`)}" title="${verb} this account in this panel">${verb}…</button>`
         : '';
@@ -999,7 +1072,9 @@ function emptyRange(report: UsageReport, view: PanelView): string {
                   ? `${
                         view.account === NOT_RECORDED
                             ? 'No request of a session that records no account'
-                            : `No request made with ${escapeHtml(labelOf(labelsOf(view), view.account))}`
+                            : view.account === CODEX_NOT_RECORDED
+                              ? 'No request of a Codex thread that records no account'
+                              : `No request made with ${escapeHtml(labelOf(labelsOf(view), view.account))}`
                     } falls in this range${view.scope === 'workspace' ? ' in a folder of this workspace' : ''}.`
                   : view.scope === 'workspace'
                     ? 'No session in this range started in a folder of this workspace.'
@@ -1107,7 +1182,7 @@ function copyRows(view: PanelView): PanelFragments['copy'] {
         notes.push(`${report.omitted.sessions} smaller sessions are counted in the totals but not listed`);
     }
     notes.push(
-        "account is the Claude account a session's requests were made with, as the panel names it, those of one resumed under another separated by semicolons, the first used first; Not recorded where its transcripts record none, and empty for another agent's session",
+        "account is the account a session's requests were made with, as the panel names it, those of several separated by semicolons, the first used first: a Claude Code session resumed under another account, or a Codex session whose threads were created with two; Not recorded where its records name none",
     );
     return { header: ['agent', 'started', 'project', 'session', 'requests', 'processed', 'active_minutes', 'account'], rows, notes };
 }
@@ -1137,11 +1212,19 @@ function accountNote(view: PanelView): string {
     if (view.account === ALL_ACCOUNTS) {
         return '';
     }
-    return view.account === NOT_RECORDED
-        ? ', the sessions that record no account'
-        : `, account ${labelOf(labelsOf(view), view.account)
-              .replace(/[,;]/g, ' ')
-              .replace(/\s+/g, ' ')}`;
+    // With every agent's on the page, whose too, as the file's name says:
+    // each agent numbers its own; with one, the range's note says it.
+    const every = view.agent === 'all';
+    if (view.account === NOT_RECORDED) {
+        return `, the ${every ? 'Claude Code sessions' : 'sessions'} that record no account`;
+    }
+    if (view.account === CODEX_NOT_RECORDED) {
+        return `, the ${every ? 'Codex threads' : 'threads'} that record no account`;
+    }
+    const agent = every ? `${AGENT_LABELS[keyAgent(view.account)]} ` : '';
+    return `, ${agent}account ${labelOf(labelsOf(view), view.account)
+        .replace(/[,;]/g, ' ')
+        .replace(/\s+/g, ' ')}`;
 }
 
 /** How long the account filter's value must stay put before it is sent. */
@@ -1545,18 +1628,33 @@ ${PAGE_TEXT_HELPERS}
         }
         deferred = null;
         const options = Array.from(select.options);
+        // An option's group: the agent whose account it is, where the filter holds two agents'.
+        const groupOf = option => (option.parentElement && option.parentElement.tagName === 'OPTGROUP' ? option.parentElement.label : '');
         const same = options.length === account.options.length &&
-            account.options.every((o, i) => options[i].value === o.value && options[i].textContent === o.label && options[i].disabled === !!o.disabled);
+            account.options.every((o, i) => options[i].value === o.value && options[i].textContent === o.label && options[i].disabled === !!o.disabled && groupOf(options[i]) === (o.group || ''));
         if (!same) {
             const value = select.value;
             const shownOption = select.options[select.selectedIndex];
-            select.replaceChildren(...account.options.map(o => {
+            const children = [];
+            let group = null;
+            account.options.forEach(o => {
                 const option = document.createElement('option');
                 option.value = o.value;
                 option.textContent = o.label;
                 option.disabled = !!o.disabled;
-                return option;
-            }));
+                if (!o.group) {
+                    group = null;
+                    children.push(option);
+                    return;
+                }
+                if (!group || group.label !== o.group) {
+                    group = document.createElement('optgroup');
+                    group.label = o.group;
+                    children.push(group);
+                }
+                group.appendChild(option);
+            });
+            select.replaceChildren(...children);
             // A choice not yet applied keeps its option, though the update
             // no longer offers it: the filter never goes blank under it.
             if ((choosing !== undefined || applied < sent) && shownOption && !account.options.some(o => o.value === value)) {
@@ -1645,7 +1743,8 @@ ${PAGE_TEXT_HELPERS}
         const button = e.target.closest('button');
         if (!button) { return; }
         if (button.dataset.action === 'nameAccount') {
-            vscode.postMessage({ type: 'nameAccount', account: button.dataset.account });
+            // Each agent names its accounts in a setting of its own.
+            vscode.postMessage({ type: 'nameAccount', account: button.dataset.account, agent: button.dataset.agent });
         } else if (button.dataset.range) {
             vscode.postMessage({ type: 'setRange', range: button.dataset.range });
         } else if (button.dataset.scope) {

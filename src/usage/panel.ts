@@ -17,15 +17,19 @@ import { contentSecurityPolicy, createNonce } from '../html';
 import { logoIcon } from '../logo';
 import { modelById } from '../tokenizer/registry';
 import {
-    ACCOUNT_PROVIDER,
     ALL_ACCOUNTS,
     MAX_GIVEN_NAME,
-    NOT_RECORDED,
     accountLabels,
+    codexGivenNames,
+    codexNameReplaces,
     givenNames,
     isAccountFilter,
     isAccountId,
+    isCodexAccountId,
+    isNotRecorded,
+    keyAgent,
     nameReplaces,
+    shortUser,
     showable,
 } from './accounts';
 import { isTimeZone, localMinute } from './aggregate';
@@ -41,6 +45,18 @@ const STATE_KEY = 'llm-tokenizer.claudeCodeUsage.panel';
 
 /** The names you give accounts, by account id: an application setting, so no repository can rename one. */
 export const GIVEN_NAMES_SETTING = 'claudeCodeAccountNames';
+
+/** The names you give Codex's accounts, by ChatGPT user id: an application setting too. */
+export const CODEX_NAMES_SETTING = 'codexAccountNames';
+
+/** The names you gave Codex's accounts, as their setting holds them now: none where it cannot be read. */
+function readCodexNames(): Record<string, string> {
+    try {
+        return codexGivenNames(vscode.workspace.getConfiguration(CONFIG_SECTION).get<unknown>(CODEX_NAMES_SETTING));
+    } catch {
+        return codexGivenNames(undefined);
+    }
+}
 
 /** The names you gave accounts, as the setting holds them now: none where it cannot be read. */
 function readGivenNames(): Record<string, string> {
@@ -106,9 +122,9 @@ function isAgent(value: unknown): value is UsageProvider {
     return typeof value === 'string' && (AGENT_ORDER as readonly string[]).includes(value);
 }
 
-/** Whether the page shows accounts with `agent`'s sessions, or every agent's: accounts are Claude Code's alone. */
-function withAccounts(agent: UsageProvider | 'all'): boolean {
-    return agent === 'all' || agent === ACCOUNT_PROVIDER;
+/** Whether `account`, a filter, can go with `agent`'s sessions: every account can, and one is its own agent's alone. */
+function accountFits(agent: UsageProvider | 'all', account: string): boolean {
+    return account === ALL_ACCOUNTS || agent === 'all' || keyAgent(account) === agent;
 }
 
 /** What the page may ask for. */
@@ -120,7 +136,8 @@ export type PanelMessage =
     | { type: 'setAgent'; agent: UsageProvider | 'all' }
     /** `choice`: the page's number for it, which the updates after it carry back. */
     | { type: 'setAccount'; account: string; choice: number }
-    | { type: 'nameAccount'; account: string }
+    /** `account`: an account's id, as its agent's setting keys names. */
+    | { type: 'nameAccount'; account: string; agent: UsageProvider }
     | { type: 'copy'; text: string }
     /** `choice`: what the page showed as it made the text, which the file's name says. */
     | { type: 'export'; text: string; choice?: ExportChoice }
@@ -144,13 +161,15 @@ export interface ExportChoice {
  * The name an export proposes: what it holds, as
  * `agent-usage-codex-30d-2026-11-30`. Every agent's names none, the whole
  * history is `all`, this workspace's says so, and an account chosen is named
- * by its number in the history, never by its label, which can be an email.
+ * by its number in the history, never by its label, which can be an email,
+ * with its agent, whose alone its rows are: each agent numbers its own.
  * `day` is the page's, in its zone.
  */
 export function exportName(choice: ExportChoice, accounts: readonly AccountSeen[], day: string): string {
+    const agent = choice.account === ALL_ACCOUNTS ? choice.agent : keyAgent(choice.account);
     return [
         'agent-usage',
-        ...(choice.agent === 'all' ? [] : [choice.agent]),
+        ...(agent === 'all' ? [] : [agent]),
         ...(choice.account === ALL_ACCOUNTS ? [] : [accountPart(choice.account, accounts)]),
         choice.range === 'coverage' ? 'all' : choice.range,
         ...(choice.scope === 'workspace' ? ['workspace'] : []),
@@ -158,17 +177,24 @@ export function exportName(choice: ExportChoice, accounts: readonly AccountSeen[
     ].join('-');
 }
 
-/** An account in a file's name: `account-2`, its organization's number too where it has two, `not-recorded` for the sessions that record none. */
+/**
+ * An account in a file's name: `account-2`, its organization's number too
+ * where it has two, a workspace's for Codex, `not-recorded` for an agent's
+ * sessions that record none.
+ */
 function accountPart(key: string, accounts: readonly AccountSeen[]): string {
-    if (key === NOT_RECORDED) {
+    if (isNotRecorded(key)) {
         return 'not-recorded';
     }
+    const codex = keyAgent(key) === 'codex';
     const seen = accounts.find(a => a.key === key);
     if (!seen || seen.ordinal === null) {
-        // Not numbered yet, as its label shows it meanwhile: by the first digits of its id.
-        return `account-${key.slice(0, 8)}`;
+        // Not numbered yet, as its label shows it meanwhile: by the first characters of its id, a ChatGPT user's after `user-`.
+        return `account-${codex ? shortUser(key.slice(key.indexOf(':') + 1, key.indexOf('/'))) : key.slice(0, 8)}`;
     }
-    return seen.organizations > 1 && seen.organizationOrdinal !== null ? `account-${seen.ordinal}-organization-${seen.organizationOrdinal}` : `account-${seen.ordinal}`;
+    return seen.organizations > 1 && seen.organizationOrdinal !== null
+        ? `account-${seen.ordinal}-${codex ? 'workspace' : 'organization'}-${seen.organizationOrdinal}`
+        : `account-${seen.ordinal}`;
 }
 
 /** An export's choice, checked field by field; undefined unless every field is one the page can show. */
@@ -208,7 +234,11 @@ export function parsePanelMessage(raw: unknown): PanelMessage | undefined {
                 ? { type: 'setAccount', account: m.account, choice: Number.isSafeInteger(m.choice) && (m.choice as number) >= 0 ? (m.choice as number) : 0 }
                 : undefined;
         case 'nameAccount':
-            return isAccountId(m.account) ? { type: 'nameAccount', account: m.account } : undefined;
+            // Each agent's ids are its own: Claude's a UUID, Codex's a ChatGPT user's.
+            if (m.agent === 'codex') {
+                return isCodexAccountId(m.account) ? { type: 'nameAccount', account: m.account, agent: 'codex' } : undefined;
+            }
+            return (m.agent === undefined || m.agent === 'claude-code') && isAccountId(m.account) ? { type: 'nameAccount', account: m.account, agent: 'claude-code' } : undefined;
         case 'copy':
             return typeof m.text === 'string' && m.text.length <= MAX_EXPORT_CHARS ? { type: m.type, text: m.text } : undefined;
         case 'export': {
@@ -293,7 +323,7 @@ export class UsagePanel implements vscode.Disposable {
             scope: saved?.scope === 'workspace' ? 'workspace' : 'all',
             agent,
             // An account kept beside an agent whose sessions are no account's, by a choice that came late, is none.
-            account: withAccounts(agent) && isAccountFilter(saved?.account) ? saved.account : ALL_ACCOUNTS,
+            account: isAccountFilter(saved?.account) && accountFits(agent, saved.account) ? saved.account : ALL_ACCOUNTS,
         };
         this.hold = service.hold();
         this.disposables.push(
@@ -314,7 +344,7 @@ export class UsagePanel implements vscode.Disposable {
             panel.webview.onDidReceiveMessage((raw: unknown) => void this.receive(raw)),
             service.onDidChange(() => void this.update(false)),
             vscode.workspace.onDidChangeConfiguration(event => {
-                if (event.affectsConfiguration(`${CONFIG_SECTION}.${GIVEN_NAMES_SETTING}`)) {
+                if (event.affectsConfiguration(`${CONFIG_SECTION}.${GIVEN_NAMES_SETTING}`) || event.affectsConfiguration(`${CONFIG_SECTION}.${CODEX_NAMES_SETTING}`)) {
                     void this.update(false);
                 }
             }),
@@ -381,16 +411,16 @@ export class UsagePanel implements vscode.Disposable {
                 return;
             case 'setAgent':
                 this.state.agent = message.agent;
-                // Accounts are Claude Code's: Codex's sessions are in none of them.
-                if (!withAccounts(message.agent)) {
+                // An account is one agent's: another agent chosen shows none of its sessions.
+                if (!accountFits(message.agent, this.state.account)) {
                     this.state.account = ALL_ACCOUNTS;
                 }
                 await this.saveState();
                 await this.update(false);
                 return;
             case 'setAccount':
-                // A choice made before an agent with no accounts was: the page shows no account filter now.
-                if (withAccounts(this.state.agent)) {
+                // A choice made before another agent was: the page offers none of that agent's now.
+                if (accountFits(this.state.agent, message.account)) {
                     this.state.account = message.account;
                 }
                 this.choice = message.choice;
@@ -398,7 +428,7 @@ export class UsagePanel implements vscode.Disposable {
                 await this.update(false);
                 return;
             case 'nameAccount':
-                await this.nameAccount(message.account);
+                await (message.agent === 'codex' ? this.nameCodexAccount(message.account) : this.nameAccount(message.account));
                 return;
             case 'copy':
                 await vscode.env.clipboard.writeText(message.text);
@@ -432,6 +462,40 @@ export class UsagePanel implements vscode.Disposable {
             case 'reloadWindow':
                 await vscode.commands.executeCommand('workbench.action.reloadWindow');
                 return;
+        }
+    }
+
+    /**
+     * Ask for a name for a Codex account, in place of its number: kept in
+     * its setting, by its ChatGPT user's id as Codex writes it, where an
+     * empty one takes it out again. The name stands for the user, beside
+     * each of its workspaces' plans.
+     */
+    private async nameCodexAccount(user: string): Promise<void> {
+        const given = readCodexNames();
+        const replaces = this.lastReport ? codexNameReplaces(user, this.lastReport.accountsSeen) : 'its number';
+        const typed = await vscode.window.showInputBox({
+            title: 'Name a Codex account',
+            prompt: `Shown in Agent Usage in place of ${replaces}, beside its plan. Leave it empty to show ${replaces === 'its number' ? 'that' : replaces} again.`,
+            value: Object.hasOwn(given, user) ? given[user] : '',
+            validateInput: value => ([...value.trim()].length > MAX_GIVEN_NAME ? `At most ${MAX_GIVEN_NAME} characters.` : undefined),
+        });
+        if (typed === undefined) {
+            return;
+        }
+        const config = vscode.workspace.getConfiguration(CONFIG_SECTION);
+        // Kept as the setting holds them, what this version cannot read included; ids compared as written.
+        const raw = config.inspect<unknown>(CODEX_NAMES_SETTING)?.globalValue;
+        const names: Record<string, unknown> = typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? { ...(raw as Record<string, unknown>) } : {};
+        delete names[user];
+        const name = showable(typed, MAX_GIVEN_NAME);
+        if (name) {
+            names[user] = name;
+        }
+        try {
+            await config.update(CODEX_NAMES_SETTING, Object.keys(names).length > 0 ? names : undefined, vscode.ConfigurationTarget.Global);
+        } catch {
+            void vscode.window.showErrorMessage('LLM Tokenizer: the name could not be saved in your settings.');
         }
     }
 
@@ -584,6 +648,7 @@ export class UsagePanel implements vscode.Disposable {
             agentsOn: this.service.agentsOn,
             account: state.account,
             givenNames: readGivenNames(),
+            codexNames: readCodexNames(),
             zone,
             where: remote ? `on ${os.hostname()} (${remote})` : '',
             remote: remote !== undefined,

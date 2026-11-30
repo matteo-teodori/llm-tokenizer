@@ -441,7 +441,7 @@ export function settingsChangeEffects(
         // Handled by the usage service's own listener.
         usage: affectsUsage(event),
         // The names given to accounts: the usage panel's own listener shows them.
-        usagePanel: event.affectsConfiguration(`${CONFIG_SECTION}.claudeCodeAccountNames`),
+        usagePanel: ['claudeCodeAccountNames', 'codexAccountNames'].some(key => event.affectsConfiguration(`${CONFIG_SECTION}.${key}`)),
     };
 }
 

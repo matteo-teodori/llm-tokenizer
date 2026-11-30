@@ -128,19 +128,35 @@ suite('export to a file', () => {
         const C = '9e8d7c6b-5a49-4382-a716-151413121110';
         const O = '11111111-2222-4333-8444-555555555555';
         const seen: AccountSeen[] = [
-            { key: `${A}/`, owner: { accountUuid: A, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 2, organizationOrdinal: 1, organizations: 1 },
-            { key: `${B}/${O}`, owner: { accountUuid: B, organizationUuid: O }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 3, organizationOrdinal: 2, organizations: 2 },
-            { key: `${C}/`, owner: { accountUuid: C, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: null, organizationOrdinal: null, organizations: 1 },
+            { key: `${A}/`, owner: { accountUuid: A, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 2, organizationOrdinal: 1, organizations: 1, plan: null },
+            { key: `${B}/${O}`, owner: { accountUuid: B, organizationUuid: O }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 3, organizationOrdinal: 2, organizations: 2, plan: null },
+            { key: `${C}/`, owner: { accountUuid: C, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: null, organizationOrdinal: null, organizations: 1, plan: null },
         ];
         assert.strictEqual(exportName(choice({}), seen, day), 'agent-usage-7d-2026-02-14');
         assert.strictEqual(exportName(choice({ agent: 'codex', range: 'coverage' }), seen, day), 'agent-usage-codex-all-2026-02-14');
         assert.strictEqual(exportName(choice({ agent: 'claude-code', range: 'today', scope: 'workspace' }), seen, day), 'agent-usage-claude-code-today-workspace-2026-02-14');
-        // An account by its number, never its label, which can be an email.
-        assert.strictEqual(exportName(choice({ account: `${A}/` }), seen, day), 'agent-usage-account-2-7d-2026-02-14');
-        assert.strictEqual(exportName(choice({ account: `${B}/${O}` }), seen, day), 'agent-usage-account-3-organization-2-7d-2026-02-14');
+        // An account by its number, never its label, which can be an email; and
+        // its agent, whose alone its rows are, though the page showed every agent's.
+        assert.strictEqual(exportName(choice({ account: `${A}/` }), seen, day), 'agent-usage-claude-code-account-2-7d-2026-02-14');
+        assert.strictEqual(exportName(choice({ agent: 'claude-code', account: `${A}/` }), seen, day), 'agent-usage-claude-code-account-2-7d-2026-02-14');
+        assert.strictEqual(exportName(choice({ account: `${B}/${O}` }), seen, day), 'agent-usage-claude-code-account-3-organization-2-7d-2026-02-14');
         // One not numbered yet, by the digits its label shows meanwhile.
-        assert.strictEqual(exportName(choice({ account: `${C}/` }), seen, day), 'agent-usage-account-9e8d7c6b-7d-2026-02-14');
-        assert.strictEqual(exportName(choice({ account: 'none' }), seen, day), 'agent-usage-not-recorded-7d-2026-02-14');
+        assert.strictEqual(exportName(choice({ account: `${C}/` }), seen, day), 'agent-usage-claude-code-account-9e8d7c6b-7d-2026-02-14');
+        assert.strictEqual(exportName(choice({ account: 'none' }), seen, day), 'agent-usage-claude-code-not-recorded-7d-2026-02-14');
+        // Codex's: Account 1 is not Claude Code's Account 1; a second workspace
+        // as Codex calls it; one not numbered yet by its user's first characters
+        // after `user-`, as its label shows it; and its threads that record none.
+        const U = 'user-Q7mV2xK9aBcD3eFg4HiJ5kLm';
+        const W1 = '5f0e8a1c-2b3d-4e5f-8a9b-0c1d2e3f4a5b';
+        const W2 = '8d7c6b5a-4e3f-4a2b-9c1d-0e9f8a7b6c5d';
+        const codex: AccountSeen[] = [
+            { key: `codex:${U}/${W1}`, owner: { accountUuid: U, organizationUuid: W1 }, sessions: 2, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 2, plan: 'plus' },
+            { key: `codex:${U}/${W2}`, owner: { accountUuid: U, organizationUuid: W2 }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 2, organizations: 2, plan: 'team' },
+            { key: 'codex:user-Zz9Yy8Xx7Ww6/', owner: { accountUuid: 'user-Zz9Yy8Xx7Ww6', organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: null, organizationOrdinal: null, organizations: 1, plan: null },
+        ];
+        assert.strictEqual(exportName(choice({ account: `codex:${U}/${W2}` }), codex, day), 'agent-usage-codex-account-1-workspace-2-7d-2026-02-14');
+        assert.strictEqual(exportName(choice({ agent: 'codex', account: 'codex:user-Zz9Yy8Xx7Ww6/' }), codex, day), 'agent-usage-codex-account-Zz9Yy8Xx-7d-2026-02-14');
+        assert.strictEqual(exportName(choice({ account: 'codex:none' }), codex, day), 'agent-usage-codex-not-recorded-7d-2026-02-14');
     });
 
     test('the file chosen holds the text as it came; the next export proposes the folder of the last', async () => {

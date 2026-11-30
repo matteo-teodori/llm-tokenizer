@@ -58,8 +58,8 @@ function report(overrides: Partial<UsageReport> = {}): UsageReport {
         agent: 'all',
         agents: [{ provider: 'claude-code', sessions: 1, totals: t }],
         agentsSeen: ['claude-code'],
-        accounts: [{ key: 'none', owner: null, sessions: 1, totals: t, models: [], projects: [HOSTILE] }],
-        accountsSeen: [{ key: 'none', owner: null, sessions: 1, firstTs: Date.UTC(2026, 9, 9, 10), lastTs: Date.UTC(2026, 9, 9, 11, 30), ordinal: null, organizationOrdinal: null, organizations: 0 }],
+        accounts: [{ key: 'none', provider: 'claude-code', owner: null, sessions: 1, totals: t, models: [], projects: [HOSTILE] }],
+        accountsSeen: [{ key: 'none', owner: null, sessions: 1, firstTs: Date.UTC(2026, 9, 9, 10), lastTs: Date.UTC(2026, 9, 9, 11, 30), ordinal: null, organizationOrdinal: null, organizations: 0, plan: null }],
         accountNames: [],
         currentAccounts: [],
         limitWindows: [{ provider: 'claude-code', account: 'none', limitType: HOSTILE, resetsAt: 1791561600, hits: 2, firstTs: Date.UTC(2026, 9, 9, 10, 6), date: '2026-10-09' }],
@@ -81,6 +81,7 @@ function view(overrides: Partial<PanelView> = {}): PanelView {
         agent: 'all',
         agentsOn: { 'claude-code': true, codex: false },
         givenNames: {},
+        codexNames: {},
         zone: 'Europe/Rome',
         where: '',
         remote: false,
@@ -343,22 +344,63 @@ function livePage(
 const ORIGIN = 'vscode-webview://0123abcd';
 
 /** A select as the page's script sees one: its options, and a value only one of them can have. */
+/** An option as the page's script sees one, in the optgroup it is in, if any. */
+interface FakeOption {
+    value: string;
+    textContent: string;
+    disabled: boolean;
+    parentElement?: FakeOptgroup;
+}
+
+/** An optgroup: its label and options, as `createElement('optgroup')` gives the page's script one. */
+interface FakeOptgroup {
+    tagName: 'OPTGROUP';
+    label: string;
+    children: FakeOption[];
+    appendChild(option: FakeOption): void;
+}
+
+function fakeOptgroup(label = ''): FakeOptgroup {
+    const group: FakeOptgroup = {
+        tagName: 'OPTGROUP',
+        label,
+        children: [],
+        appendChild: option => ((option.parentElement = group), group.children.push(option)),
+    };
+    return group;
+}
+
 interface FakeSelect {
-    options: { value: string; textContent: string; disabled: boolean }[];
+    /** Every option, those in optgroups included, as a select's `options` are. */
+    options: FakeOption[];
     value: string;
     /** How many times its options were replaced. */
     replaced: number;
     isConnected: boolean;
     selectedIndex: number;
     matches(selector: string): boolean;
-    replaceChildren(...options: { value: string; textContent: string; disabled: boolean }[]): void;
-    appendChild(option: { value: string; textContent: string; disabled: boolean }): void;
+    replaceChildren(...children: (FakeOption | FakeOptgroup)[]): void;
+    appendChild(option: FakeOption): void;
 }
 
-function fakeSelect(options: { value: string; label: string; disabled?: true }[], value: string): FakeSelect {
+/** Each option of `children`, an optgroup's in their group. */
+function flatten(children: readonly (FakeOption | FakeOptgroup)[]): FakeOption[] {
+    return children.flatMap(child => ('children' in child ? child.children : [child]));
+}
+
+function fakeSelect(options: { value: string; label: string; disabled?: true; group?: string }[], value: string): FakeSelect {
     let current = value;
+    const groups = new Map<string, FakeOptgroup>();
     const select: FakeSelect = {
-        options: options.map(o => ({ value: o.value, textContent: o.label, disabled: o.disabled === true })),
+        options: options.map(o => {
+            const option: FakeOption = { value: o.value, textContent: o.label, disabled: o.disabled === true };
+            if (o.group !== undefined) {
+                const group = groups.get(o.group) ?? fakeOptgroup(o.group);
+                groups.set(o.group, group);
+                group.appendChild(option);
+            }
+            return option;
+        }),
         get value() {
             return current;
         },
@@ -371,11 +413,11 @@ function fakeSelect(options: { value: string; label: string; disabled?: true }[]
             return select.options.findIndex(o => o.value === current);
         },
         matches: selector => selector === 'select[data-account-filter]',
-        replaceChildren(...options) {
-            select.options = options;
+        replaceChildren(...children) {
+            select.options = flatten(children);
             select.replaced++;
             // As a browser does: new options, the first selected.
-            current = options[0]?.value ?? '';
+            current = select.options[0]?.value ?? '';
         },
         appendChild(option) {
             select.options = [...select.options, option];
@@ -503,7 +545,9 @@ function runPage(
                           },
                       };
                   })()
-                : { value: '', textContent: '', disabled: false },
+                : tag === 'optgroup'
+                  ? fakeOptgroup()
+                  : { value: '', textContent: '', disabled: false },
     };
     vm.runInNewContext(script, {
         acquireVsCodeApi: () => ({ postMessage: (m: { type: string }) => posted.push(m), getState: () => undefined, setState: () => undefined }),
@@ -618,7 +662,7 @@ suite('usage page', () => {
         const sections = off.split('<h3>');
         for (const [agent, opening, count] of [
             ['Claude Code', /Tokenizer\) keeps, of Claude Code's records:\r?\n([\s\S]*?)\r?\n\r?\n/, 6],
-            ['Codex', /Of Codex's, the same database keeps:\r?\n([\s\S]*?)\r?\n\r?\n/, 5],
+            ['Codex', /Of Codex's, the same database keeps:\r?\n([\s\S]*?)\r?\n\r?\n/, 6],
         ] as const) {
             const kept = opening.exec(readme)?.[1];
             assert.ok(kept, `the README's list of what is kept of ${agent}'s was not found`);
@@ -633,11 +677,11 @@ suite('usage page', () => {
         // What Codex's reading reads, as the README says it.
         const reads = /Of Codex's records it reads only (.+?): a response's/.exec(readme.replace(/\s+/g, ' '))?.[1];
         assert.ok(reads && off.includes(`Of those records it reads only ${reads};`), reads);
-        // And what it shows tokens by, as the README's summary of the feature says it.
-        const by = /tokens Claude Code and Codex processed, by (.+?), and Claude Code's by account, read from/.exec(readme.replace(/\s+/g, ' '))?.[1];
-        assert.ok(by, "the README's summary of the feature was not found");
+        // And what it shows tokens by, as the README's summary of the feature says it: each agent's by account too.
+        const by = /tokens Claude Code and Codex processed, by (.+?), read from/.exec(readme.replace(/\s+/g, ' '))?.[1];
+        assert.ok(by?.includes('account'), "the README's summary of the feature was not found, or names no account");
         assert.strictEqual(by, /tokens Codex processed: by (.+?)\./.exec(off)?.[1]);
-        assert.strictEqual(by.replace('day, ', 'day, account, '), /tokens Claude Code processed: by (.+?)\./.exec(off)?.[1]);
+        assert.strictEqual(by, /tokens Claude Code processed: by (.+?)\./.exec(off)?.[1]);
     });
 
     test('while the history is read, the page says how far, every total is a lower bound, and Refresh is busy', () => {
@@ -1320,14 +1364,14 @@ suite('usage page', () => {
         const half = { ...t, processed: Math.floor(t.processed / 2) };
         return report({
             accounts: [
-                { key: `${A}/${ORG}`, owner: ownerA, sessions: 2, totals: half, models: [], projects: ['one', 'two'] },
-                { key: `${B}/`, owner: ownerB, sessions: 1, totals: { ...t, processed: 300 }, models: [], projects: [HOSTILE] },
-                { key: 'none', owner: null, sessions: 4, totals: { ...t, processed: 100 }, models: [], projects: ['old'] },
+                { key: `${A}/${ORG}`, provider: 'claude-code', owner: ownerA, sessions: 2, totals: half, models: [], projects: ['one', 'two'] },
+                { key: `${B}/`, provider: 'claude-code', owner: ownerB, sessions: 1, totals: { ...t, processed: 300 }, models: [], projects: [HOSTILE] },
+                { key: 'none', provider: 'claude-code', owner: null, sessions: 4, totals: { ...t, processed: 100 }, models: [], projects: ['old'] },
             ],
             accountsSeen: [
-                { key: `${A}/${ORG}`, owner: ownerA, sessions: 2, firstTs: Date.UTC(2026, 9, 1, 9), lastTs: Date.UTC(2026, 9, 9, 11), ordinal: 1, organizationOrdinal: 1, organizations: 1 },
-                { key: `${B}/`, owner: ownerB, sessions: 1, firstTs: Date.UTC(2026, 9, 3, 9), lastTs: Date.UTC(2026, 9, 4, 9), ordinal: 2, organizationOrdinal: 1, organizations: 1 },
-                { key: 'none', owner: null, sessions: 4, firstTs: Date.UTC(2026, 8, 1, 9), lastTs: Date.UTC(2026, 8, 30, 9), ordinal: null, organizationOrdinal: null, organizations: 0 },
+                { key: `${A}/${ORG}`, owner: ownerA, sessions: 2, firstTs: Date.UTC(2026, 9, 1, 9), lastTs: Date.UTC(2026, 9, 9, 11), ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: null },
+                { key: `${B}/`, owner: ownerB, sessions: 1, firstTs: Date.UTC(2026, 9, 3, 9), lastTs: Date.UTC(2026, 9, 4, 9), ordinal: 2, organizationOrdinal: 1, organizations: 1, plan: null },
+                { key: 'none', owner: null, sessions: 4, firstTs: Date.UTC(2026, 8, 1, 9), lastTs: Date.UTC(2026, 8, 30, 9), ordinal: null, organizationOrdinal: null, organizations: 0, plan: null },
             ],
             accountNames: [{ accountUuid: A, organizationUuid: ORG, email: `a@example.com`, organizationName: HOSTILE }],
             currentAccounts: [`${A}/${ORG}`],
@@ -1356,12 +1400,15 @@ suite('usage page', () => {
         assert.ok(body.includes('<div class="account-hint">2026-09-01 – 2026-09-30 · old</div>'));
         // Its ids on hover, whole, as the setting keys names by them, and when it was used: its requests, or its limits where a session made none.
         assert.ok(body.includes(`Account ${ID_A}\nOrganization a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d\nUsed from 2026-10-01`));
-        // A button to name each recorded account, by its id, its row's key and its name; none for the sessions that record none.
-        assert.ok(body.includes(`data-action="nameAccount" data-account="${ID_A}" data-key="${KEY_A}" aria-label="Name a@example.com (${HOSTILE_ESCAPED})"`), body);
-        assert.ok(body.includes(`data-action="nameAccount" data-account="${ID_B}" data-key="${ID_B}/" aria-label="Name Account 2"`));
+        // A button to name each recorded account, by its agent, its id, its row's key and its name; none for the sessions that record none.
+        assert.ok(body.includes(`data-action="nameAccount" data-agent="claude-code" data-account="${ID_A}" data-key="${KEY_A}" aria-label="Name a@example.com (${HOSTILE_ESCAPED})"`), body);
+        assert.ok(body.includes(`data-action="nameAccount" data-agent="claude-code" data-account="${ID_B}" data-key="${ID_B}/" aria-label="Name Account 2"`));
         assert.strictEqual((body.match(/data-action="nameAccount"/g) ?? []).length, 2);
-        assert.ok(body.includes('Not recorded: sessions whose transcripts record no account, as those Claude Code wrote before it recorded accounts, from version 2.1.318 or so, in November 2026,'));
+        // Why some record none: among the reasons, the Claude app, whose Claude Code writes no account record.
+        assert.ok(body.includes('Not recorded, of Claude Code: sessions whose transcripts record no account, as those Claude Code wrote before it recorded accounts, from version 2.1.318 or so, in November 2026, those run from the Claude app,'));
         assert.ok(body.includes('and those Claude Code had deleted before this version first read them.'));
+        // Of one agent's accounts alone, no word of the other's.
+        assert.ok(!body.includes('A Codex account is'));
         // Sorted as the other tables, by the label as shown.
         assert.ok(body.includes('data-k-label="a@example.com (') && body.includes('data-k-label="Account 2"'));
     });
@@ -1450,7 +1497,7 @@ suite('usage page', () => {
             // Before the sessions that record none, which are always last.
             accountsSeen: [
                 ...accountsReport().accountsSeen.slice(0, 2),
-                { key: `${ID_C}/`, owner: { accountUuid: ID_C, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 3, organizationOrdinal: 1, organizations: 1 },
+                { key: `${ID_C}/`, owner: { accountUuid: ID_C, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 3, organizationOrdinal: 1, organizations: 1, plan: null },
                 ...accountsReport().accountsSeen.slice(2),
             ],
             coverage: { ...accountsReport().coverage, start: Date.UTC(2026, 8, 1) },
@@ -1477,6 +1524,33 @@ suite('usage page', () => {
         assert.strictEqual(region.rebuilt, 1);
     });
 
+    test("the account filter puts each agent's accounts under its name as the second agent's come, rebuilds no more than that, and a choice waiting keeps its option", () => {
+        const first = renderFragments(view({ report: accountsReport() }));
+        const select = fakeSelect(first.choices?.account?.options ?? [], 'all');
+        const page = runPage(first, { choices: fakeControls(select, []) });
+        const codex = { key: 'codex:user-a/', owner: { accountUuid: 'user-a', organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: 'plus' };
+        const both = renderFragments(view({ report: accountsReport({ accountsSeen: [...accountsReport().accountsSeen, codex] }) }));
+        page.message(ORIGIN, both, 0);
+        const grouped = () => select.options.map(o => [o.value, o.parentElement?.label ?? null]);
+        assert.deepStrictEqual(grouped(), [
+            ['all', null],
+            [KEY_A, 'Claude Code'],
+            [`${ID_B}/`, 'Claude Code'],
+            ['none', 'Claude Code'],
+            ['codex:user-a/', 'Codex'],
+        ]);
+        // The same again: nothing to rebuild, groups and all.
+        const replaced = select.replaced;
+        page.message(ORIGIN, both, 0);
+        assert.strictEqual(select.replaced, replaced);
+        // Codex's chosen, then gone from the next update before it was applied: kept until the host says.
+        page.choose('codex:user-a/', select);
+        page.message(ORIGIN, first, 0);
+        assert.strictEqual(select.value, 'codex:user-a/');
+        page.elapse();
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.posted.at(-1))), { type: 'setAccount', account: 'codex:user-a/', choice: 1 });
+    });
+
     test("the account filter, focused in a window in the background, takes updates; a choice waiting keeps its option; one rebuilt forgets what waited for the old", () => {
         const first = renderFragments(view({ report: accountsReport() }));
         const select = fakeSelect(first.choices?.account?.options ?? [], 'all');
@@ -1485,7 +1559,7 @@ suite('usage page', () => {
         const withC = accountsReport({
             accountsSeen: [
                 ...accountsReport().accountsSeen.slice(0, 2),
-                { key: `${ID_C}/`, owner: { accountUuid: ID_C, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 3, organizationOrdinal: 1, organizations: 1 },
+                { key: `${ID_C}/`, owner: { accountUuid: ID_C, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 3, organizationOrdinal: 1, organizations: 1, plan: null },
                 ...accountsReport().accountsSeen.slice(2),
             ],
         });
@@ -1523,9 +1597,9 @@ suite('usage page', () => {
         const select = fakeSelect(first.choices?.account?.options ?? [], 'all');
         const region = fakeControls(select, []);
         const page = runPage(first, { choices: region });
-        // Chosen, then Codex before the choice has settled: no account filter is left, and no choice sent.
+        // Chosen, then Codex, whose history holds no account, before the choice has settled: no account filter is left, and no choice sent.
         page.choose(KEY_A, select);
-        page.message(ORIGIN, renderFragments(view({ agent: 'codex', report: accountsReport({ ...two, agent: 'codex' }) })), 0);
+        page.message(ORIGIN, renderFragments(view({ agent: 'codex', report: accountsReport({ ...two, agent: 'codex', accounts: [], accountsSeen: [] }) })), 0);
         page.elapse();
         assert.deepStrictEqual(page.posted.filter(m => m.type === 'setAccount'), []);
         // One agent's history, the account filter in use: the second agent's first session brings the agent
@@ -1559,7 +1633,7 @@ suite('usage page', () => {
         assert.ok(fragments.body.includes(`<li><span>a@example.com (${HOSTILE_ESCAPED}): five hour limit, 1 request refused`));
         assert.ok(fragments.body.includes('Each for its whole account, whichever project hit them'));
         assert.deepStrictEqual([fragments.copy.header.at(-1), fragments.copy.rows[0]?.at(-1)], ['account', 'Account 2']);
-        assert.ok(fragments.copy.notes.some(n => n.startsWith("account is the Claude account a session's requests were made with")));
+        assert.ok(fragments.copy.notes.some(n => n.startsWith("account is the account a session's requests were made with")));
         // A session resumed under another account names both, the first used first.
         const resumed = renderFragments(view({ report: accountsReport({ sessions: [{ ...both.sessions[0], accounts: [KEY_A, `${ID_B}/`] }] }) }));
         assert.ok(resumed.body.includes(`\nAccounts: a@example.com (${HOSTILE_ESCAPED}), then Account 2"`), 'the session resumed');
@@ -1576,12 +1650,12 @@ suite('usage page', () => {
         assert.ok(single.body.includes('<li><span>five hour limit'));
 
         const filtered = renderFragments(view({ account: `${ID_B}/`, report: accountsReport({ account: `${ID_B}/` }) }));
-        assert.ok(filtered.csv.notes.some(n => n.startsWith('range: ') && n.endsWith(', account Account 2')), filtered.csv.notes.join('|'));
+        assert.ok(filtered.csv.notes.some(n => n.startsWith('range: ') && n.endsWith(', Claude Code account Account 2')), filtered.csv.notes.join('|'));
         const empty = renderFragments(view({ account: `${ID_B}/`, report: accountsReport({ account: `${ID_B}/`, totals: emptyTotals() }) }));
         assert.ok(empty.body.includes('No request made with Account 2 falls in this range.'), empty.body);
         const unrecorded = renderFragments(view({ account: 'none', report: accountsReport({ account: 'none', totals: emptyTotals() }) }));
         assert.ok(unrecorded.body.includes('No request of a session that records no account falls in this range.'), unrecorded.body);
-        assert.ok(unrecorded.csv.notes.some(n => n.endsWith(', the sessions that record no account')), unrecorded.csv.notes.join('|'));
+        assert.ok(unrecorded.csv.notes.some(n => n.endsWith(', the Claude Code sessions that record no account')), unrecorded.csv.notes.join('|'));
         // An organization's name is its admin's: a comma in it never starts a cell of the CSV's notes.
         const named = accountsReport({
             account: KEY_A,
@@ -1700,7 +1774,13 @@ suite('usage panel messages', () => {
         for (const choice of [undefined, -1, 1.5, '3', Number.MAX_SAFE_INTEGER + 2]) {
             assert.deepStrictEqual(parsePanelMessage({ type: 'setAccount', account: 'all', choice }), { type: 'setAccount', account: 'all', choice: 0 }, String(choice));
         }
-        assert.deepStrictEqual(parsePanelMessage({ type: 'nameAccount', account }), { type: 'nameAccount', account });
+        assert.deepStrictEqual(parsePanelMessage({ type: 'nameAccount', account }), { type: 'nameAccount', account, agent: 'claude-code' });
+        assert.deepStrictEqual(parsePanelMessage({ type: 'nameAccount', account, agent: 'claude-code' }), { type: 'nameAccount', account, agent: 'claude-code' });
+        // A Codex account by its ChatGPT user's id, as Codex writes it, case and all.
+        assert.deepStrictEqual(parsePanelMessage({ type: 'nameAccount', account: 'user-Q7mV2xK9', agent: 'codex' }), { type: 'nameAccount', account: 'user-Q7mV2xK9', agent: 'codex' });
+        for (const filter of ['codex:none', 'codex:user-Q7mV2xK9/', `codex:user-Q7mV2xK9/${account}`]) {
+            assert.deepStrictEqual(parsePanelMessage({ type: 'setAccount', account: filter, choice: 1 }), { type: 'setAccount', account: filter, choice: 1 });
+        }
         // An export says what its page showed, which names its file; a choice no page shows names nothing.
         const choice = { range: 'today', scope: 'workspace', agent: 'codex', account: 'none' };
         assert.deepStrictEqual(parsePanelMessage({ type: 'export', text: 'a', choice }), { type: 'export', text: 'a', choice });
@@ -1720,6 +1800,16 @@ suite('usage panel messages', () => {
             { type: 'nameAccount', account: '0f1e2d3c-4b5a-4968-8776-655443322110/' },
             { type: 'nameAccount', account: 'none' },
             { type: 'nameAccount', account: ['0f1e2d3c-4b5a-4968-8776-655443322110'] },
+            // Each agent's id is its own: a Codex id is no Claude account's, and the other way round no id with a slash or a quote.
+            { type: 'nameAccount', account: 'user-Q7mV2xK9', agent: 'claude-code' },
+            { type: 'nameAccount', account: 'user-Q7mV2xK9' },
+            { type: 'nameAccount', account: 'user/Q7', agent: 'codex' },
+            { type: 'nameAccount', account: 'user-"Q7', agent: 'codex' },
+            { type: 'nameAccount', account: '_proto', agent: 'codex' },
+            { type: 'nameAccount', account: 'user-Q7mV2xK9', agent: 'gemini' },
+            { type: 'setAccount', account: 'codex:', choice: 1 },
+            { type: 'setAccount', account: 'codex:user-Q7"/', choice: 1 },
+            { type: 'setAccount', account: 'codex:user-Q7/a/b', choice: 1 },
             { type: 'copy', text: 42 },
             { type: 'export', text: 'x'.repeat((16 << 20) + 1) },
             { type: 'openFile', path: '/etc/passwd' },
@@ -1822,8 +1912,8 @@ suite('usage page, with two agents', () => {
 
     test("a page of Codex's limits names no account, nor says each is one's, however many accounts Claude Code's history holds", () => {
         const accountsSeen = [
-            { key: 'a/', owner: { accountUuid: 'a', organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1 },
-            { key: 'b/', owner: { accountUuid: 'b', organizationUuid: null }, sessions: 1, firstTs: 3, lastTs: 4, ordinal: 2, organizationOrdinal: 1, organizations: 1 },
+            { key: 'a/', owner: { accountUuid: 'a', organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: null },
+            { key: 'b/', owner: { accountUuid: 'b', organizationUuid: null }, sessions: 1, firstTs: 3, lastTs: 4, ordinal: 2, organizationOrdinal: 1, organizations: 1, plan: null },
         ];
         const page = renderFragments(view({ agent: 'codex', report: both({ agent: 'codex', accountsSeen, limitWindows: [both().limitWindows[1]] }) })).body;
         assert.ok(page.includes('For the whole account, whichever project hit them') && !page.includes('Each for its whole account'), page);
@@ -1851,32 +1941,102 @@ suite('usage page, with two agents', () => {
         assert.strictEqual(before.sortOf('processed'), 'ascending');
     });
 
-    test("the accounts' shares are of Claude Code's tokens, another agent's being in none of them", () => {
+    test("each agent's tokens are in its own accounts, whose shares are of every agent's; with both agents', the table says whose each is, and the filter lists each agent's under its name", () => {
         const owner = { accountUuid: '00000000-0000-4000-8000-00000000000a', organizationUuid: null };
         const key = `${owner.accountUuid}/`;
+        const codexOwner = { accountUuid: 'user-Q7mV2xK9abc', organizationUuid: '11111111-2222-4333-8444-555555555555' };
+        const codexKey = `codex:${codexOwner.accountUuid}/${codexOwner.organizationUuid}`;
+        const seen = (k: string, o: typeof owner | typeof codexOwner | null, plan: string | null, ordinal: number | null) => ({
+            key: k, owner: o, sessions: 1, firstTs: 1, lastTs: 2, ordinal, organizationOrdinal: ordinal, organizations: o ? 1 : 0, plan,
+        });
         const accounts = {
-            accounts: [{ key, owner, sessions: 1, totals: totals(300), models: [], projects: [] }],
-            accountsSeen: [{ key, owner, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1 }],
+            accounts: [
+                { key: codexKey, provider: 'codex' as const, owner: codexOwner, sessions: 1, totals: totals(700), models: [], projects: [] },
+                { key, provider: 'claude-code' as const, owner, sessions: 1, totals: totals(300), models: [], projects: [] },
+            ],
+            accountsSeen: [seen(key, owner, null, 1), seen('none', null, null, null), seen(codexKey, codexOwner, 'prolite', 1), seen('codex:none', null, null, null)],
         };
-        // 300 of Claude Code's 300, not of every agent's 1,000.
-        const page = renderFragments(view({ report: both({ ...accounts, totals: totals(1_000) }), agentsOn: { 'claude-code': true, codex: true } })).body;
-        assert.ok(page.includes('>100.0%<') && !page.includes('>30.0%<'), page);
-        assert.ok(page.includes("Shares are of Claude Code's tokens: Codex's are in no account here."));
-        // With Claude Code's alone, nothing to say.
-        const alone = renderFragments(view({ report: report({ ...accounts, totals: totals(300), agents: [{ provider: 'claude-code', sessions: 1, totals: totals(300) }] }) })).body;
-        assert.ok(alone.includes('>100.0%<') && !alone.includes('Shares are of'));
+        const fragments = renderFragments(view({ report: both({ ...accounts, totals: totals(1_000) }), agentsOn: { 'claude-code': true, codex: true } }));
+        const page = fragments.body;
+        // 300 and 700 of every agent's 1,000, and whose each is.
+        assert.ok(page.includes('>30.0%<') && page.includes('>70.0%<') && !page.includes('Shares are of'), page);
+        assert.ok(page.includes('data-sort-key="agent"') && page.includes('data-k-agent="Codex"'));
+        // Codex's, by its number and its plan as Codex names it; named in its own setting by its user's id; its ids and plan on hover.
+        assert.ok(page.includes('>Account 1 (Pro 100)</span>'), page);
+        assert.ok(page.includes(`data-action="nameAccount" data-agent="codex" data-account="${codexOwner.accountUuid}" data-key="${codexKey}"`), page);
+        assert.ok(page.includes(`ChatGPT user ${codexOwner.accountUuid}\nWorkspace ${codexOwner.organizationUuid}\nPlan Pro 100, as Codex reported it as its newest thread began`), page);
+        assert.ok(page.includes('<div class="account-hint">Pro 100 · '), page);
+        assert.ok(page.includes('A Claude Code account is') && page.includes('A Codex account is the ChatGPT user and workspace a thread was created with'));
+        // Each agent's under its name; a label the other's reads alike says whose, as the closed select shows one option alone.
+        assert.deepStrictEqual(
+            fragments.choices?.account?.options.map(o => [o.value, o.label, o.group ?? null]),
+            [
+                ['all', 'All accounts', null],
+                [key, 'Account 1', 'Claude Code'],
+                ['none', 'Not recorded · Claude Code', 'Claude Code'],
+                [codexKey, 'Account 1 (Pro 100)', 'Codex'],
+                ['codex:none', 'Not recorded · Codex', 'Codex'],
+            ],
+        );
+        assert.ok(/<option value="all" selected>All accounts<\/option><optgroup label="Claude Code"><option[^]*<\/optgroup><optgroup label="Codex"><option[^]*<\/optgroup><\/select>/.test(fragments.controls), fragments.controls);
+        // With Claude Code's alone, no Agent column, no group, and no word of Codex's.
+        const alone = renderFragments(
+            view({ report: report({ accounts: [accounts.accounts[1]], accountsSeen: accounts.accountsSeen.slice(0, 2), totals: totals(300), agents: [{ provider: 'claude-code', sessions: 1, totals: totals(300) }] }) }),
+        );
+        assert.ok(alone.body.includes('>100.0%<') && !alone.body.includes('data-sort-key="agent"') && !alone.body.includes('A Codex account'));
+        assert.ok(!alone.controls.includes('<optgroup') && alone.choices?.account?.options.every(o => o.group === undefined && !o.label.includes(' · ')));
     });
 
-    test("one agent chosen is the page's whole: no By agent, no Agent column, and Codex's has no account filter", () => {
+    test("Name… says whose account it names; Codex's threads that record none say so when chosen, on the page and in the export", () => {
+        const page = runPage(renderFragments(view()));
+        page.clickOn({ action: 'nameAccount', account: 'user-a', agent: 'codex' });
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.posted.at(-1))), { type: 'nameAccount', account: 'user-a', agent: 'codex' });
+        const unrecorded = { key: 'codex:none', owner: null, sessions: 1, firstTs: 1, lastTs: 2, ordinal: null, organizationOrdinal: null, organizations: 0, plan: null };
+        const chosen = renderFragments(
+            view({ account: 'codex:none', report: both({ account: 'codex:none', accountsSeen: [unrecorded], totals: emptyTotals(), sessions: [], limitWindows: [], coverage: { ...report().coverage, requests: 3 } }) }),
+        );
+        assert.ok(chosen.body.includes('No request of a Codex thread that records no account falls in this range.'), chosen.body);
+        assert.ok(chosen.csv.notes.some(n => n.endsWith(', the Codex threads that record no account')), chosen.csv.notes.join('|'));
+    });
+
+    test("an export of one account says whose, with every agent's on the page, as its file's name does: Codex's Account 1 is not Claude Code's", () => {
+        const codexOwner = { accountUuid: 'user-Q7mV2xK9abc', organizationUuid: null };
+        const codexKey = `codex:${codexOwner.accountUuid}/`;
+        const owner = { accountUuid: '00000000-0000-4000-8000-00000000000a', organizationUuid: null };
+        const key = `${owner.accountUuid}/`;
+        const seen = (k: string, o: typeof owner) => ({ key: k, owner: o, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: null });
+        const accountsSeen = [seen(key, owner), seen(codexKey, codexOwner)];
+        const note = (account: string, agent: 'all' | 'claude-code' | 'codex' = 'all') =>
+            renderFragments(view({ agent, account, report: both({ account, accountsSeen }) })).csv.notes.find(n => n.startsWith('range: ')) ?? '';
+        assert.ok(note(key).endsWith(', Claude Code account Account 1'), note(key));
+        assert.ok(note(codexKey).endsWith(', Codex account Account 1'), note(codexKey));
+        assert.ok(note('none').endsWith(', the Claude Code sessions that record no account'), note('none'));
+        // One agent chosen: said once, by the range's own words.
+        assert.ok(note(codexKey, 'codex').endsWith(', Codex only, account Account 1'), note(codexKey, 'codex'));
+        assert.ok(note('none', 'claude-code').endsWith(', Claude Code only, the sessions that record no account'), note('none', 'claude-code'));
+        assert.ok(note('codex:none', 'codex').endsWith(', Codex only, the threads that record no account'), note('codex:none', 'codex'));
+    });
+
+    test("one agent chosen is the page's whole: no By agent, no Agent column, and the account filter its accounts alone", () => {
         const accounts = {
             accountsSeen: [
-                { key: 'a/', owner: { accountUuid: 'a', organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1 },
-                { key: 'b/', owner: { accountUuid: 'b', organizationUuid: null }, sessions: 1, firstTs: 3, lastTs: 4, ordinal: 2, organizationOrdinal: 1, organizations: 1 },
+                { key: 'a/', owner: { accountUuid: 'a', organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: null },
+                { key: 'b/', owner: { accountUuid: 'b', organizationUuid: null }, sessions: 1, firstTs: 3, lastTs: 4, ordinal: 2, organizationOrdinal: 1, organizations: 1, plan: null },
             ],
         };
-        const codex = renderFragments(view({ agent: 'codex', report: both({ ...accounts, agent: 'codex' }) }));
-        assert.deepStrictEqual([codex.choices?.agent?.value, codex.choices?.account, codex.body.includes('By agent'), codex.body.includes('data-sort-key="agent"')], ['codex', null, false, false]);
+        // The report gives the agent chosen's accounts alone: Codex's here.
+        const codexSeen = [
+            { key: 'codex:user-a/', owner: { accountUuid: 'user-a', organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: 'plus' },
+            { key: 'codex:none', owner: null, sessions: 1, firstTs: 3, lastTs: 4, ordinal: null, organizationOrdinal: null, organizations: 0, plan: null },
+        ];
+        const codex = renderFragments(view({ agent: 'codex', report: both({ accountsSeen: codexSeen, agent: 'codex' }) }));
+        assert.deepStrictEqual(
+            [codex.choices?.agent?.value, codex.choices?.account?.options.map(o => [o.value, o.label, o.group ?? null]), codex.body.includes('By agent'), codex.body.includes('data-sort-key="agent"')],
+            ['codex', [['all', 'All accounts', null], ['codex:user-a/', 'Account 1 (Plus)', null], ['codex:none', 'Not recorded', null]], false, false],
+        );
         assert.ok(codex.csv.notes.some(n => n.includes(', Codex only')));
+        // A Codex history with no account has none to choose.
+        assert.strictEqual(renderFragments(view({ agent: 'codex', report: both({ accountsSeen: [], agent: 'codex' }) })).choices?.account, null);
         const claude = renderFragments(view({ agent: 'claude-code', report: both({ ...accounts, agent: 'claude-code' }) }));
         assert.ok(claude.choices?.account !== null, "Claude Code's accounts are still offered");
         const empty = renderFragments(view({ agent: 'codex', report: both({ agent: 'codex', totals: emptyTotals(), sessions: [], limitWindows: [], coverage: { ...report().coverage, requests: 3 } }) }));

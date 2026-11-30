@@ -93,11 +93,12 @@ export interface UsageRequest extends TokenCounts {
     /** The parser that produced the row; a newer one always wins. */
     parserVersion: number;
     /**
-     * The account it was made with, where its own transcript says: the
-     * owner its main transcript records before it. Null or absent where none
-     * does, as for a subagent's: a report then takes its session's owner at
-     * its time, and its first owner before any (see `OwnerChange`), for
-     * Claude Code's; another agent's are no account's (see ACCOUNT_PROVIDER).
+     * The account it was made with, where its own file says. Claude Code's:
+     * the owner its main transcript records before it, null or absent where
+     * none does, as for a subagent's, and a report then takes its session's
+     * owner at its time, and its first owner before any (see `OwnerChange`).
+     * Codex's: the account its thread was created with, never its
+     * session's; null where the thread names none.
      */
     owner?: SessionOwner | null;
 }
@@ -131,14 +132,18 @@ export interface LimitHit {
 }
 
 /**
- * The Claude account a session was signed in to, as its main transcript
- * records it: ids only, never a name. A session signed in with an API key,
+ * An account requests were made with, by ids only, never a name. Claude
+ * Code's is the Claude account and organization a session was signed in to,
+ * as its main transcript records it: a session signed in with an API key,
  * or through a cloud provider, records none, and so did Claude Code before
- * version 2.1.318 or so, in November 2026.
+ * version 2.1.318 or so, in November 2026, and its sessions run from the
+ * Claude app. Codex's is the ChatGPT user and workspace a thread was created
+ * with: `accountUuid` holds the user's id and `organizationUuid` the
+ * workspace's, opaque ids as Codex writes them, not UUIDs.
  */
 export interface SessionOwner {
     accountUuid: string;
-    /** Null where the record names no organization. */
+    /** Null where the record names no organization, or workspace. */
     organizationUuid: string | null;
 }
 
@@ -213,9 +218,9 @@ export interface BucketSums {
     /** Null where a request missed one of the three counters. */
     promptSize: PromptSize | null;
     /**
-     * The account the requests were made with, where their own transcript
-     * records it before them; null elsewhere, and a report takes their
-     * session's owner at their time, for Claude Code's (see ACCOUNT_PROVIDER).
+     * The account the requests were made with, as `UsageRequest.owner` says:
+     * for Claude Code's, null where their own transcript records none, and a
+     * report takes their session's owner at their time.
      */
     owner: SessionOwner | null;
     requests: number;

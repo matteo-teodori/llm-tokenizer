@@ -14,7 +14,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { ACCOUNT_PROVIDER, accountKey } from './accounts';
+import { accountKey } from './accounts';
+import type { AccountNumber } from './accounts';
 import type { ConfiguredAccounts } from './claudeAccounts';
 import { comparablePath, isWithin, projectOf, sessionRoot } from './projects';
 import { buildReport, rangeSince, rangeUntil, type RangeKey, type ReportSession, type UsageReport } from './report';
@@ -51,8 +52,12 @@ export function queryReport(store: UsageStore, query: ReportQuery): UsageReport 
         coverage: store.coverage(until, query.agent),
         // What was read, whichever agent is shown.
         history: query.agent === undefined ? undefined : store.coverage(until),
-        accountNames: store.accountNames(ACCOUNT_PROVIDER),
-        accountNumbers: store.accountNumbers(ACCOUNT_PROVIDER),
+        accountNames: store.accountNames('claude-code'),
+        // Each agent's numbers, Codex's by its own keys (see `accountKey`).
+        accountNumbers: new Map<string, AccountNumber>([...store.accountNumbers('claude-code'), ...codexKeyed(store.accountNumbers('codex'))]),
+        // Not for a report of Claude Code's alone, as the status item asks for every minute.
+        codexAccounts: query.agent === 'claude-code' ? [] : store.accountUses('codex', until),
+        accountPlans: new Map(codexKeyed(store.accountPlans('codex'))),
     }));
     const configured = query.configured ?? { names: [], current: [] };
     return buildReport(
@@ -60,7 +65,7 @@ export function queryReport(store: UsageStore, query: ReportQuery): UsageReport 
             ...input,
             sessions: reportSessions(input.sessions, query),
             accountNames: mergeNames(configured.names, input.accountNames),
-            currentAccounts: configured.current.map(accountKey),
+            currentAccounts: configured.current.map(owner => accountKey(owner)),
         },
         {
             range: query.range,
@@ -71,6 +76,14 @@ export function queryReport(store: UsageStore, query: ReportQuery): UsageReport 
             agent: query.agent,
         },
     );
+}
+
+/** Codex's entries of `byKey`, keyed as the store keys every agent's, `<user>/<workspace>`, by Codex's own keys (see `accountKey`). */
+function codexKeyed<T>(byKey: ReadonlyMap<string, T>): [string, T][] {
+    return [...byKey].map(([key, value]) => {
+        const slash = key.indexOf('/');
+        return [accountKey({ accountUuid: key.slice(0, slash), organizationUuid: key.slice(slash + 1) || null }, 'codex'), value];
+    });
 }
 
 /**
