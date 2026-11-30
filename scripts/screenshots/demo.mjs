@@ -4,7 +4,8 @@
  * invented projects, laid out as Claude Code lays out its own, on three
  * invented Claude accounts, with Claude Code's own configuration file naming
  * the one signed in now and one other; and 27 days of Codex rollouts for
- * three of those projects, from a generator of their own.
+ * three of those projects, from a generator of their own, on one invented
+ * ChatGPT user's two workspaces, the first days' naming none.
  *
  *   node demo.mjs <work dir> [now, ISO 8601]
  *
@@ -344,6 +345,9 @@ session({ project: 'data-pipeline', start: today - 2 * DAY + 10 * 3_600_000, min
 // each turn's start, context and end, and a subagent's rollout of its own.
 const codex = join(home, '.codex');
 const codexTotals = { requests: 0, sessions: 0, limits: 0, input: 0, cacheCreation: 0, cacheRead: 0, output: 0, thinking: 0 };
+/** Codex's accounts the demo used, and the labels the panel must show for them. */
+const codexUsed = new Set();
+const codexLabels = [];
 {
     let codexSeed = 20261115;
     const crand = () => {
@@ -374,23 +378,36 @@ const codexTotals = { requests: 0, sessions: 0, limits: 0, input: 0, cacheCreati
         ['gpt-5.5', 3],
     ];
     const codexByProject = {};
+    /**
+     * Codex's invented ChatGPT accounts: one user, on a personal workspace
+     * on Plus and a work one on Business (team, as Codex's records write
+     * it). Threads from before Codex 0.157, the first days', name none.
+     */
+    const CODEX_USER = 'user-Dm8hT2qLx6Vb9Wn4Kp7Zr3Ys';
+    const CODEX_ACCOUNTS = {
+        personal: { workspace: '4b2e8f1a-9c3d-4e5f-8a7b-6c5d4e3f2a1b', plan: 'plus' },
+        work: { workspace: '8d7c6b5a-4e3f-4a2b-9c1d-0e9f8a7b6c5d', plan: 'team' },
+    };
     const rollout = (id, at) => join(codex, 'sessions', ...new Date(at).toISOString().slice(0, 10).split('-'), `rollout-${stamp(at)}-${id}.jsonl`);
     /** A thread's rollout: `turns` turns of a few responses each, on a context that grows and is mostly read from the cache. */
-    function codexThread({ id, session, project, start, turns, model, effort, subagent, refused }) {
+    function codexThread({ id, session, project, start, turns, model, effort, subagent, refused, creator }) {
         const cwd = join(home, 'code', project);
         const file = rollout(id, start);
         const lines = [];
         const line = (at, type, payload) => lines.push(JSON.stringify({ timestamp: iso(Math.min(at, NOW - 60_000)), type, payload }));
+        // From 0.157 a thread names the account it was created with, first.
         line(start, 'session_meta', {
+            ...(creator ? { creator_user_id: CODEX_USER, creator_account_id: creator.workspace } : {}),
             session_id: session,
             id,
             timestamp: iso(start),
             cwd,
             originator: 'codex_vscode',
-            cli_version: '0.169.0',
+            cli_version: creator ? '0.169.0' : '0.150.0',
             source: subagent ? { subagent: { thread_spawn: { parent_thread_id: session, depth: 1, agent_nickname: 'Helper', agent_role: 'worker' } } } : 'vscode',
             model_provider: 'openai',
         });
+        const plan = creator?.plan ?? 'plus';
         const total = { input_tokens: 0, cached_input_tokens: 0, cache_write_input_tokens: 0, output_tokens: 0, reasoning_output_tokens: 0, total_tokens: 0 };
         let context = cbetween(16_000, 26_000);
         let at = start;
@@ -416,7 +433,7 @@ const codexTotals = { requests: 0, sessions: 0, limits: 0, input: 0, cacheCreati
                 line(at + 3, 'event_msg', {
                     type: 'token_count',
                     info: { total_token_usage: { ...total }, last_token_usage: usage, last_usage_includes_reasoning: true, model_context_window: 272_000 },
-                    rate_limits: { limit_id: 'codex', limit_name: null, primary: { used_percent: used, window_minutes: 300, resets_at: Math.floor(at / 1000) + 3 * 3600 }, secondary: { used_percent: Math.floor(used / 3), window_minutes: 10_080, resets_at: Math.floor(at / 1000) + 4 * 86_400 }, credits: null, individual_limit: null, spend_control_reached: null, plan_type: 'plus', rate_limit_reached_type: null },
+                    rate_limits: { limit_id: 'codex', limit_name: null, primary: { used_percent: used, window_minutes: 300, resets_at: Math.floor(at / 1000) + 3 * 3600 }, secondary: { used_percent: Math.floor(used / 3), window_minutes: 10_080, resets_at: Math.floor(at / 1000) + 4 * 86_400 }, credits: null, individual_limit: null, spend_control_reached: null, plan_type: plan, rate_limit_reached_type: null },
                 });
                 codexTotals.requests++;
                 // As the panel counts them: input what is left of the cache, thinking part of the output.
@@ -438,7 +455,7 @@ const codexTotals = { requests: 0, sessions: 0, limits: 0, input: 0, cacheCreati
             line(at + 600, 'event_msg', {
                 type: 'token_count',
                 info: { total_token_usage: { ...total }, last_token_usage: { ...total }, last_usage_includes_reasoning: true, model_context_window: 272_000 },
-                rate_limits: { limit_id: 'codex', limit_name: null, primary: { used_percent: 100, window_minutes: 300, resets_at: Math.floor(at / 1000) + refused * 3600 }, secondary: { used_percent: 41, window_minutes: 10_080, resets_at: Math.floor(at / 1000) + 3 * 86_400 }, credits: null, individual_limit: null, spend_control_reached: null, plan_type: 'plus', rate_limit_reached_type: 'rate_limit_reached' },
+                rate_limits: { limit_id: 'codex', limit_name: null, primary: { used_percent: 100, window_minutes: 300, resets_at: Math.floor(at / 1000) + refused * 3600 }, secondary: { used_percent: 41, window_minutes: 10_080, resets_at: Math.floor(at / 1000) + 3 * 86_400 }, credits: null, individual_limit: null, spend_control_reached: null, plan_type: plan, rate_limit_reached_type: 'rate_limit_reached' },
             });
             line(at + 640, 'event_msg', { type: 'task_complete', turn_id: turnId, last_agent_message: null, error: { message: '(demo) usage limit reached', codex_error_info: 'usage_limit_exceeded' } });
             codexTotals.limits++;
@@ -446,14 +463,16 @@ const codexTotals = { requests: 0, sessions: 0, limits: 0, input: 0, cacheCreati
         files.set(file, lines);
         return at;
     }
-    function codexSession({ project, start, model }) {
+    function codexSession({ project, start, model, creator }) {
         const before = codexTotals.requests;
         const id = thread(start);
         const effort = cpick([['medium', 4], ['high', 3], ['xhigh', 1]]);
-        const end = codexThread({ id, session: id, project, start, turns: cbetween(3, 8), model, effort, refused: codexTotals.sessions === 6 ? 2 : 0 });
+        const end = codexThread({ id, session: id, project, start, turns: cbetween(3, 8), model, effort, refused: codexTotals.sessions === 6 ? 2 : 0, creator });
         if (crand() < 0.3) {
-            codexThread({ id: thread(start + 60_000), session: id, project, start: start + cbetween(2, 20) * 60_000, turns: cbetween(1, 2), model: 'gpt-5.4-mini', effort: 'low', subagent: true });
+            // Started under the login of its root's.
+            codexThread({ id: thread(start + 60_000), session: id, project, start: start + cbetween(2, 20) * 60_000, turns: cbetween(1, 2), model: 'gpt-5.4-mini', effort: 'low', subagent: true, creator });
         }
+        codexUsed.add(creator ?? 'none');
         codexTotals.sessions++;
         const own = (codexByProject[project] ??= { requests: 0, sessions: 0 });
         own.requests += codexTotals.requests - before;
@@ -465,11 +484,20 @@ const codexTotals = { requests: 0, sessions: 0, limits: 0, input: 0, cacheCreati
         const weekday = new Date(day).getUTCDay();
         const n = weekday === 0 || weekday === 6 ? cpick([[0, 3], [1, 2]]) : cpick([[1, 3], [2, 3], [3, 1]]);
         for (let s = 0; s < n; s++) {
-            codexSession({ project: cpick(CODEX_PROJECTS), start: day + cbetween(8, 19) * 3_600_000 + cbetween(0, 59) * 60_000, model: cpick(CODEX_MODELS) });
+            // The first days' before Codex named accounts; then mostly the personal workspace's.
+            const creator = d > 22 ? null : cpick([[CODEX_ACCOUNTS.personal, 7], [CODEX_ACCOUNTS.work, 3]]);
+            codexSession({ project: cpick(CODEX_PROJECTS), start: day + cbetween(8, 19) * 3_600_000 + cbetween(0, 59) * 60_000, model: cpick(CODEX_MODELS), creator });
         }
     }
     // Today, in the workspace, before the Claude Code session running now.
-    codexSession({ project: 'acme-storefront', start: Math.max(today + 10 * 60_000, NOW - 3.2 * 3_600_000), model: 'gpt-5.6-sol' });
+    codexSession({ project: 'acme-storefront', start: Math.max(today + 10 * 60_000, NOW - 3.2 * 3_600_000), model: 'gpt-5.6-sol', creator: CODEX_ACCOUNTS.personal });
+    // As the panel labels them: by number and plan, Business for team; and the threads that name none.
+    for (const used of codexUsed) {
+        codexLabels.push(used === 'none' ? 'Not recorded' : used === CODEX_ACCOUNTS.work ? 'Account 1 (Business)' : 'Account 1 (Plus)');
+    }
+    if (codexLabels.length !== 3) {
+        throw new Error('the demo has not used both Codex accounts and a thread that names none');
+    }
     for (const [project, own] of Object.entries(codexByProject)) {
         const both = (byProject[project] ??= { requests: 0, sessions: 0 });
         both.requests += own.requests;
@@ -530,7 +558,7 @@ console.log(
         projects: Object.keys(byProject).sort(),
         byProject,
         byAccount,
-        accounts: { work: keyOf(workAccount), labels: accountLabels() },
+        accounts: { work: keyOf(workAccount), labels: [...accountLabels(), ...codexLabels] },
     }),
 );
 

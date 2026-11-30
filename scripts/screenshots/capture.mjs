@@ -640,7 +640,8 @@ async function checkDemo(usage, profile) {
     await expectCounts(usage, demo.requests, demo.sessions, 'the panel');
     const projects = await usage.evaluate(() => {
         const section = [...document.querySelectorAll('h2')].find(h => h.textContent?.trim() === 'Projects')?.closest('section');
-        return [...(section?.querySelectorAll('tbody tr') ?? [])].map(r => r.querySelector('td')?.textContent?.trim() ?? '').sort();
+        // A row's first cell, its header since a project opens to its details.
+        return [...(section?.querySelectorAll('tbody tr:not(.detail)') ?? [])].map(r => r.cells[0]?.textContent?.trim() ?? '').sort();
     });
     if (JSON.stringify(projects) !== JSON.stringify(demo.projects)) {
         throw new Error(`the panel's projects are not the demo's: ${projects.length} of them`);
@@ -835,9 +836,17 @@ async function gif() {
         await expectCounts(usage, demo.requests, demo.sessions, 'the all projects frame');
         await uncut(usage, 20);
         await frame(1.2, [usage]);
-        // The accounts, then the work one alone.
+        // The accounts, then a Codex one's details beneath its row, then the work one alone.
         await scrollTo(usage, 'accounts');
         await frame(2.6, [usage]);
+        const plus = usage.locator('#accounts button.twist', { hasText: 'Account 1 (Plus)' }).first();
+        await plus.click();
+        await usage.waitForFunction(() => document.querySelector('#accounts tr.detail .band:not([aria-busy])') !== null, undefined, { timeout: 10_000 });
+        await rest(page);
+        await uncut(usage, 20);
+        await frame(3.0, [usage]);
+        await plus.click();
+        await usage.waitForFunction(() => document.querySelector('#accounts tr.detail') === null, undefined, { timeout: 10_000 });
         await usage.evaluate(() => window.scrollTo(0, 0));
         const work = demo.byAccount[demo.accounts.work];
         await setAccount(usage, demo.accounts.work, work.requests, work.sessions);

@@ -12,8 +12,9 @@ configuration file of its own names (the third the panel numbers). Sessions
 record their account from 4 November 2026, when Claude Code began to, and
 never in the first six of the 30 days. Beside them, 27 days of Codex rollouts
 for three of those projects, as Codex 0.169 writes them, subagents and a
-usage limit reached included, from a generator of their own, so that Claude
-Code's figures stay as they were. No one's own usage is read, and
+usage limit reached included, on one invented ChatGPT user's two workspaces,
+the first days' threads from before Codex recorded one, from a generator of
+their own, so that Claude Code's figures stay as they were. No one's own usage is read, and
 `capture.mjs` checks that.
 
 ## Prerequisites
@@ -75,10 +76,10 @@ neither is tracked.
   managed settings exist (`/Library/Application Support/ClaudeCode`,
   `/etc/claude-code`), which could name another data folder.
 - Before any page of the usage panel is captured, the panel must show exactly
-  the demo's requests, sessions and projects, and the extension's log must say
-  it read the demo's files in two data folders, its Claude Code and Codex
-  homes. Each GIF frame's range and
-  scope must show their own figures.
+  the demo's requests, sessions, projects and accounts, and the extension's
+  log must say it read the demo's files in two data folders, its Claude Code
+  and Codex homes. Each GIF frame's range and scope must show their own
+  figures.
 - Every state captured is checked, before the capture and after it, for this
   machine's home, temporary and scratch paths anywhere in the text, and for
   its user, full, host and computer names and the git user and email as
@@ -102,5 +103,5 @@ Playwright's own capture does not: the pages are 2880 by 1800, the status
 crops 1000 by 460, cut out of a whole capture with the item still hovered, the
 GIF's frames 2560 by 1600, and each webview is checked to draw at 2x. No row
 of a table or a chart is cut by a page's bottom edge. ffmpeg halves the GIF's
-twelve frames to 1280 by 800 with a box filter and a palette per frame, each
+fifteen frames to 1280 by 800 with a box filter and a palette per frame, each
 held as long as `gif.txt` says.
