@@ -1297,9 +1297,28 @@ table.page { table-layout: fixed; }
     const vscode = acquireVsCodeApi();
     const ACCOUNT_SETTLE_MS = ${ACCOUNT_SETTLE_MS};
     let exports = ${embed({ csv: first.csv, copy: first.copy })};
-    const sorts = {};
+    // What the page was at when it was hidden: the panel is not kept alive
+    // meanwhile, and comes back from its HTML, but the editor keeps this.
+    const saved = (function () {
+        const state = vscode.getState();
+        return state && typeof state === 'object' ? state : {};
+    })();
+    const plain = value => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});
+    const sorts = plain(saved.sorts);
     // The page each list's strip is at, by its id: kept across updates, as sorts are.
-    const at = {};
+    const at = plain(saved.at);
+    let keeping = 0;
+    /** Keep where the page is, once a frame: the scroll, every list's sort and page, an open Diagnostics. */
+    function keep() {
+        if (keeping) { return; }
+        keeping = requestAnimationFrame(() => {
+            keeping = 0;
+            const diagnostics = document.getElementById('diagnostics');
+            vscode.setState({ scrollY: window.scrollY, sorts, at, diagnostics: !!(diagnostics && diagnostics.open) });
+        });
+    }
+    window.addEventListener('scroll', keep, { passive: true });
+    document.addEventListener('toggle', keep, true);
 ${PAGE_TEXT_HELPERS}
     const controls = document.getElementById('choices');
     const statusLine = document.getElementById('status');
@@ -1384,6 +1403,7 @@ ${PAGE_TEXT_HELPERS}
             pager.querySelector('[data-page="previous"]').setAttribute('aria-disabled', String(index === 0));
             pager.querySelector('[data-page="next"]').setAttribute('aria-disabled', String(index >= pages.length - 1));
         }
+        keep();
     }
 
     // Turn a strip to a page: gliding there from a pager's button, unless
@@ -1691,6 +1711,10 @@ ${PAGE_TEXT_HELPERS}
     });
 
     arrange();
+    // Back where it was when it was hidden, the page from the HTML laid out as it was then.
+    const diagnostics = document.getElementById('diagnostics');
+    if (saved.diagnostics === true && diagnostics) { diagnostics.open = true; }
+    if (typeof saved.scrollY === 'number' && saved.scrollY > 0) { window.scrollTo(0, saved.scrollY); }
     vscode.postMessage({ type: 'ready', zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
 })();
 </script>

@@ -251,6 +251,8 @@ function livePage(
     motion: Motion = {},
     /** What a selector finds, where a test says. */
     found?: (selector: string) => unknown,
+    /** What the editor kept of the page when it was hidden: vscode.getState(). */
+    saved?: unknown,
 ) {
     const html = renderUsagePage('n0nce', "default-src 'none'", fragments);
     const script = /<script nonce="n0nce">([\s\S]*)<\/script>/.exec(html)?.[1];
@@ -291,14 +293,24 @@ function livePage(
         // that captures it hears it from a strip.
         addEventListener: (name: string, fn: (e: unknown) => void, capture?: boolean) => (listeners[capture === true ? `${name} capture` : name] = fn),
     };
-    vm.runInNewContext(script, {
-        acquireVsCodeApi: () => ({ postMessage: (m: { type: string }) => posted.push(m) }),
-        document,
-        window: {
-            origin: ORIGIN,
-            addEventListener: (name: string, fn: (e: unknown) => void) => (listeners[`window:${name}`] = fn),
-            matchMedia: (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' && motion.systemReduced === true }),
+    const kept = { state: saved };
+    const window = {
+        origin: ORIGIN,
+        scrollY: 0,
+        scrolledTo: [] as number[],
+        scrollTo(_x: number, y: number) {
+            this.scrollY = y;
+            this.scrolledTo.push(y);
         },
+        addEventListener: (name: string, fn: (e: unknown) => void) => (listeners[`window:${name}`] = fn),
+        matchMedia: (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' && motion.systemReduced === true }),
+    };
+    vm.runInNewContext(script, {
+        acquireVsCodeApi: () => ({ postMessage: (m: { type: string }) => posted.push(m), getState: () => kept.state, setState: (state: unknown) => (kept.state = state) }),
+        document,
+        window,
+        // A frame at once, as if it had come: no frame is left waiting, so 0, as none.
+        requestAnimationFrame: (fn: () => void) => (fn(), 0),
         Intl,
     });
     return {
@@ -307,6 +319,13 @@ function livePage(
         written,
         details,
         document,
+        window,
+        /** What the page keeps for when it comes back: vscode.setState()'s last. */
+        kept: () => kept.state as { scrollY?: number; sorts?: Record<string, unknown>; at?: Record<string, number>; diagnostics?: boolean } | undefined,
+        /** The window scrolled by the reader: scroll, which the page listens for. */
+        scroll: (y: number) => ((window.scrollY = y), listeners['window:scroll']?.({})),
+        /** Diagnostics opened or closed: toggle, which does not bubble, fired at it. */
+        toggle: () => listeners['toggle capture']?.({ target: details.current }),
         click: (target: unknown) => listeners.click({ target: { closest: () => target } }),
         /** A strip coming to rest after a swipe or a glide: scrollend, fired at the strip. */
         rest: (strip: FakeStrip) => listeners['scrollend capture']?.({ target: strip }),
@@ -487,9 +506,10 @@ function runPage(
                 : { value: '', textContent: '', disabled: false },
     };
     vm.runInNewContext(script, {
-        acquireVsCodeApi: () => ({ postMessage: (m: { type: string }) => posted.push(m) }),
+        acquireVsCodeApi: () => ({ postMessage: (m: { type: string }) => posted.push(m), getState: () => undefined, setState: () => undefined }),
         document,
-        window: { origin: ORIGIN, addEventListener: (name: string, fn: (e: unknown) => void) => (listeners[`window:${name}`] = fn) },
+        window: { origin: ORIGIN, scrollY: 0, scrollTo: () => undefined, addEventListener: (name: string, fn: (e: unknown) => void) => (listeners[`window:${name}`] = fn) },
+        requestAnimationFrame: () => 0,
         setTimeout: (fn: () => void) => (timers.set(++timer, fn), timer),
         clearTimeout: (id: number) => timers.delete(id),
         Intl,
@@ -940,6 +960,48 @@ suite('usage page', () => {
         // And the exports are the update's.
         page.click({ dataset: { action: 'copy' } });
         assert.ok(page.posted.at(-1)?.text?.includes('next'));
+    });
+
+    test('the page keeps where it is for when it comes back: its scroll, each list\'s sort and page, an open Diagnostics', () => {
+        const rows = Array.from({ length: 25 }, (_, i) => ({ label: `s${String(i).padStart(2, '0')}`, processed: String(100 - i) }));
+        const sessions = fakeStrip('sessions', 'processed', ['label', 'processed'], rows);
+        const pager = fakePager('sessions');
+        const page = livePage(renderFragments(view()), [sessions], [pager]);
+        // Made in the page's own realm: compared as the editor keeps it, as JSON.
+        const kept = () => JSON.parse(JSON.stringify(page.kept() ?? null)) as NonNullable<ReturnType<typeof page.kept>>;
+        // Each change is kept as it comes, not only once the reader scrolls.
+        page.click(sessions.button('label'));
+        assert.deepStrictEqual(kept().sorts, { sessions: { key: 'label', ascending: true } });
+        page.click(pager.button('next'));
+        assert.deepStrictEqual(kept().at, { sessions: 1 });
+        page.details.current = { open: true };
+        page.toggle();
+        assert.strictEqual(kept().diagnostics, true);
+        page.scroll(640);
+        assert.deepStrictEqual(kept(), { scrollY: 640, sorts: { sessions: { key: 'label', ascending: true } }, at: { sessions: 1 }, diagnostics: true });
+    });
+
+    test('a page brought back from its HTML is where it was hidden: its scroll, each list\'s sort and page, an open Diagnostics', () => {
+        const rows = Array.from({ length: 25 }, (_, i) => ({ label: `s${String(i).padStart(2, '0')}`, processed: String(100 - i) }));
+        const sessions = fakeStrip('sessions', 'processed', ['label', 'processed'], rows);
+        const saved = { scrollY: 640, sorts: { sessions: { key: 'label', ascending: true } }, at: { sessions: 2 }, diagnostics: true };
+        const page = livePage(renderFragments(view()), [sessions], [fakePager('sessions')], {}, undefined, saved);
+        assert.deepStrictEqual(sessions.reachable(), [2]);
+        assert.deepStrictEqual(sessions.pages()[0].slice(0, 2), ['s00', 's01']);
+        assert.strictEqual(sessions.sortOf('label'), 'ascending');
+        assert.strictEqual(page.details.current?.open, true);
+        assert.deepStrictEqual(page.window.scrolledTo, [640]);
+        // A state another version kept, or none, is no place to go back to,
+        // and leaves the page keeping its own from there.
+        const strip = fakeStrip('sessions', 'processed', ['label', 'processed'], rows);
+        const next = fakePager('sessions');
+        const plain = livePage(renderFragments(view()), [strip], [next], {}, undefined, { at: 'x', sorts: [1], scrollY: '640', diagnostics: 'yes' });
+        assert.deepStrictEqual(plain.window.scrolledTo, []);
+        assert.strictEqual(plain.details.current?.open, false);
+        assert.deepStrictEqual(strip.reachable(), [0]);
+        plain.click(strip.button('label'));
+        plain.click(next.button('next'));
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(plain.kept())), { scrollY: 0, sorts: { sessions: { key: 'label', ascending: true } }, at: { sessions: 1 }, diagnostics: false });
     });
 
     test("focus on a table's header returns to that table's, not to the first one with the same key", () => {
