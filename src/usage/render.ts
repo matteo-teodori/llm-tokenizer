@@ -148,15 +148,21 @@ function emptyState(view: PanelView): string | undefined {
         case 'off':
             // The page the editor title's T opens for anyone with an agent's
             // extension: what turning each agent on reads and keeps, listed
-            // as the README lists it, and nothing read until a Turn On.
+            // as the README lists it, and nothing read until a Turn On. What
+            // each reads, shows and never keeps stays in view; the whole of
+            // what it reads and keeps is a disclosure away, never a tip: it
+            // is what turning it on is decided by.
             return `
             <section class="empty-state">
                 <h2>Agent usage is off</h2>
                 <p>LLM Tokenizer can show how many tokens your coding agents processed, read from their own session records ${view.where ? escapeHtml(view.where) : 'on this machine'}. Each agent is turned on apart, and nothing is read until one is.</p>
                 <h3>Claude Code</h3>
                 <p>Turned on, LLM Tokenizer reads Claude Code's own session records,
-                in the projects folder of its configuration folder (<code>~/.claude</code> by default), and shows how many tokens Claude Code processed: by day, account, project, session and model.
-                From Claude Code's configuration file (<code>~/.claude.json</code> by default, or <code>.claude.json</code> in its configuration folder, or <code>.config.json</code> there, the name older versions gave it) it reads only the Claude accounts it names,
+                in the projects folder of its configuration folder (<code>~/.claude</code> by default), and shows how many tokens Claude Code processed: by day, account, project, session and model.</p>
+                <p>Never kept: prompts, responses, thinking, tool inputs or results. Nothing is sent anywhere. The history outlives Claude Code's own records, which it deletes after 30 days by default; Clear Agent Usage History removes it.</p>
+                <details class="reads">
+                <summary>Everything it reads and keeps</summary>
+                <p>From Claude Code's configuration file (<code>~/.claude.json</code> by default, or <code>.claude.json</code> in its configuration folder, or <code>.config.json</code> there, the name older versions gave it) it reads only the Claude accounts it names,
                 and from its settings files (<code>settings.json</code> in <code>~/.claude</code> and in its configuration folder, and the organization's managed settings) it keeps three <code>env</code> entries alone: where its records are, and two switches.</p>
                 <p>Kept, in a database in this extension's own storage:</p>
                 <ul>
@@ -167,13 +173,16 @@ function emptyState(view: PanelView): string | undefined {
                     <li>compactions' sizes, and the usage limits reached, with when they reset and the account that reached each, by id;</li>
                     <li>the window's process id and this machine's name, which each import writes so that two windows never import at once.</li>
                 </ul>
-                <p>Never kept: prompts, responses, thinking, tool inputs or results. Nothing is sent anywhere. The history outlives Claude Code's own records, which it deletes after 30 days by default; Clear Agent Usage History removes it.</p>
+                </details>
                 <p class="actions"><button type="button" class="primary" data-action="turnOn" data-agent="claude-code">Turn On Claude Code</button></p>
                 <h3>Codex</h3>
                 <p>Turned on, LLM Tokenizer reads Codex's own session records, its command line's, its editor extension's and its desktop app's alike,
                 in the sessions and archived_sessions folders of its home (<code>~/.codex</code> by default), and shows how many tokens Codex processed: by day, account, project, session and model.
-                Of those records it reads only the lines that count a response's tokens or name its model and effort, where a turn or a review begins and ends, where a history is compacted, the folder a session started in, the account a thread was created with and the plan Codex reported, and the usage limits reached;
                 Codex's credentials, configuration, prompt history and databases are never opened.</p>
+                <p>Never kept: prompts, responses, reasoning, tool inputs or output. Nothing is sent anywhere. The history outlives Codex's own records, compressed or deleted; Clear Agent Usage History removes it.</p>
+                <details class="reads">
+                <summary>Everything it reads and keeps</summary>
+                <p>Of those records it reads only the lines that count a response's tokens or name its model and effort, where a turn or a review begins and ends, where a history is compacted, the folder a session started in, the account a thread was created with and the plan Codex reported, and the usage limits reached; a response's content, a tool's output and a compacted history are never decoded.</p>
                 <p>Kept, in the same database:</p>
                 <ul>
                     <li>each response's token counts, model, effort, time and Codex version, and its ids: response, session, and the subagent thread it came from;</li>
@@ -183,7 +192,7 @@ function emptyState(view: PanelView): string | undefined {
                     <li>when each compaction happened, and the usage limits reached, with when they reset and the account that reached each, by id;</li>
                     <li>the window's process id and this machine's name, which each import writes so that two windows never import at once.</li>
                 </ul>
-                <p>Never kept: prompts, responses, reasoning, tool inputs or output. Nothing is sent anywhere. The history outlives Codex's own records, compressed or deleted; Clear Agent Usage History removes it.</p>
+                </details>
                 <p class="actions"><button type="button" class="primary" data-action="turnOn" data-agent="codex">Turn On Codex</button><button type="button" data-action="openSettings">Open Settings</button>${
                     view.remote ? '<span class="muted">The settings are in Remote settings, for this host, and Turn On sets them there.</span>' : ''
                 }</p>
@@ -1716,6 +1725,9 @@ table.page { table-layout: fixed; }
 .facts dd { margin: 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .empty-state ul { padding-left: 18px; }
+details.reads { margin: 8px 0 0; }
+details.reads > summary { cursor: pointer; color: var(--vscode-textLink-foreground, var(--accent)); }
+details.reads > summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 ${INFO_TIP_CSS}
 /* Where the page puts its (i)s: beside a heading, after a header's sort button, beside the account filter. */
 .head-title { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }

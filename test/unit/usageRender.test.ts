@@ -911,6 +911,10 @@ suite('usage page', () => {
                 assert.ok(section.includes(item), `the off page does not say, of ${agent}'s: ${item}`);
             }
             assert.strictEqual((section.match(/<li>/g) ?? []).length, count, `${agent}'s list on the page holds more than the README's`);
+            // In view: what it reads, what it shows, that nothing is kept of what was said, nor sent. The whole list a disclosure away, never a tip.
+            const [inView, disclosed = ''] = section.split('<details class="reads">');
+            assert.ok(inView.includes('Never kept: prompts, responses') && inView.includes('Nothing is sent anywhere.') && !inView.includes('<li>'), agent);
+            assert.ok(disclosed.startsWith(' <summary>Everything it reads and keeps</summary>') && disclosed.includes('<li>'), agent);
         }
         // What Codex's reading reads, as the README says it.
         const reads = /Of Codex's records it reads only (.+?): a response's/.exec(readme.replace(/\s+/g, ' '))?.[1];
