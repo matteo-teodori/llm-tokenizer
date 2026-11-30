@@ -102,10 +102,17 @@ export interface ModelRow {
 
 export interface ProjectRow {
     project: ProjectRef;
+    /** What groups its sessions: equal for two spellings of one folder (see `ReportSession.projectKey`). */
+    projectKey: string;
     label: string;
     sessions: number;
     totals: UsageTotals;
     models: ModelRow[];
+    /** Each agent's tokens in it, the most first. */
+    agents: { provider: UsageProvider; processed: number }[];
+    /** The accounts its requests were made with, the most tokens first, at most MAX_PROJECT_ACCOUNTS; `moreAccounts` counts the rest. */
+    accounts: { key: string; processed: number }[];
+    moreAccounts: number;
 }
 
 export interface SessionRow {
@@ -119,7 +126,11 @@ export interface SessionRow {
      * `moreAccounts` counts the rest. A Codex session's are its threads'.
      */
     accounts: string[];
+    /** When each of `accounts` was first used in the range, in its order. */
+    accountsSince: number[];
     moreAccounts: number;
+    /** Its project's key (see `ProjectRow.projectKey`). */
+    projectKey: string;
     firstTs: number | null;
     lastTs: number | null;
     /** Its time between requests in the range, pauses over ACTIVE_PAUSE_MS left out: see `activeTime`. */
@@ -143,6 +154,8 @@ export interface AccountRow {
     models: ModelRow[];
     /** The projects its sessions in the range began in, the most processed first, at most `MAX_ACCOUNT_PROJECTS`. */
     projects: string[];
+    /** The same, with its tokens in each, at most `MAX_ACCOUNT_DETAIL_PROJECTS`: what its details list. */
+    projectTotals: { label: string; processed: number }[];
 }
 
 /** An account in the whole history, whatever the range: what the account filter offers, and when it was used. */
@@ -275,6 +288,10 @@ const MAX_DAY_MODELS = 5_000;
 const MAX_LIMIT_WINDOWS = 200;
 /** An account's projects named, to tell it by. */
 export const MAX_ACCOUNT_PROJECTS = 3;
+/** An account's projects its details list, with their tokens. */
+export const MAX_ACCOUNT_DETAIL_PROJECTS = 10;
+/** A project's accounts its details list, with their tokens. */
+export const MAX_PROJECT_ACCOUNTS = 5;
 /**
  * The accounts listed, and those the filter offers. Real histories hold a
  * few; one transcript whose records named a new account for each of
@@ -389,7 +406,10 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
     const kinds = new Map<TranscriptKind, UsageTotals>();
     const efforts = new Map<string | null, UsageTotals>();
     const dayModels = new Map<string, DayModelRow>();
-    const projects = new Map<string, { row: ProjectRow; sessionIds: Set<string>; models: Map<string, ModelRow> }>();
+    const projects = new Map<
+        string,
+        { row: ProjectRow; sessionIds: Set<string>; models: Map<string, ModelRow>; agents: Map<UsageProvider, number>; accounts: Map<string, number> }
+    >();
     // Sessions by `sessionKey`, here and below: one id can be two agents'.
     const sessions = new Map<string, { row: SessionRow; models: Map<string, ModelRow> }>();
     const accounts = new Map<string, { row: AccountRow; sessionIds: Set<string>; models: Map<string, ModelRow>; projects: Map<string, number> }>();
@@ -440,21 +460,27 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
         let p = projects.get(projectKey);
         if (!p) {
             p = {
-                row: { project, label: projectLabel(project), sessions: 0, totals: emptyTotals(), models: [] },
+                row: { project, projectKey, label: projectLabel(project), sessions: 0, totals: emptyTotals(), models: [], agents: [], accounts: [], moreAccounts: 0 },
                 sessionIds: new Set(),
                 models: new Map(),
+                agents: new Map(),
+                accounts: new Map(),
             };
             projects.set(projectKey, p);
         }
         p.row.totals = mergeTotals(p.row.totals, t);
         p.sessionIds.add(key);
         addModel(p.models, modelKey, sums, t);
+        p.agents.set(sums.provider, (p.agents.get(sums.provider) ?? 0) + t.processed);
+        if (accountKey !== null) {
+            p.accounts.set(accountKey, (p.accounts.get(accountKey) ?? 0) + t.processed);
+        }
 
         if (accountKey !== null) {
             let a = accounts.get(accountKey);
             if (!a) {
                 a = {
-                    row: { key: accountKey, provider: sums.provider, owner, sessions: 0, totals: emptyTotals(), models: [], projects: [] },
+                    row: { key: accountKey, provider: sums.provider, owner, sessions: 0, totals: emptyTotals(), models: [], projects: [], projectTotals: [] },
                     sessionIds: new Set(),
                     models: new Map(),
                     projects: new Map(),
@@ -480,7 +506,9 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
                     project,
                     label: projectLabel(project),
                     accounts: [],
+                    accountsSince: [],
                     moreAccounts: 0,
+                    projectKey,
                     firstTs: session?.firstTs ?? null,
                     lastTs: session?.lastTs ?? null,
                     activeMs: 0,
@@ -504,11 +532,17 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
         }
     }
 
-    const projectRows = [...projects.values()].map(({ row, sessionIds, models: m }) => ({
-        ...row,
-        sessions: sessionIds.size,
-        models: byProcessed([...m.values()]),
-    }));
+    const projectRows = [...projects.values()].map(({ row, sessionIds, models: m, agents: g, accounts: a }) => {
+        const byTokens = [...a].sort(([x, p], [y, q]) => q - p || compareText(x, y));
+        return {
+            ...row,
+            sessions: sessionIds.size,
+            models: byProcessed([...m.values()]),
+            agents: [...g].sort(([x, p], [y, q]) => q - p || compareText(x, y)).map(([provider, processed]) => ({ provider, processed })),
+            accounts: byTokens.slice(0, MAX_PROJECT_ACCOUNTS).map(([key, processed]) => ({ key, processed })),
+            moreAccounts: Math.max(0, byTokens.length - MAX_PROJECT_ACCOUNTS),
+        };
+    });
     const sessionRows = [...sessions].map(([key, { row, models: m }]) => ({
         ...row,
         ...firstUsed(sessionAccounts.get(key)),
@@ -535,12 +569,16 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
         inRange,
     );
     const accountRows = [...accounts.values()]
-        .map(({ row, sessionIds, models: m, projects: p }) => ({
-            ...row,
-            sessions: sessionIds.size,
-            models: byProcessed([...m.values()]),
-            projects: [...p].sort(([x, a], [y, b]) => b - a || compareText(x, y)).slice(0, MAX_ACCOUNT_PROJECTS).map(([name]) => name),
-        }))
+        .map(({ row, sessionIds, models: m, projects: p }) => {
+            const byTokens = [...p].sort(([x, a], [y, b]) => b - a || compareText(x, y));
+            return {
+                ...row,
+                sessions: sessionIds.size,
+                models: byProcessed([...m.values()]),
+                projects: byTokens.slice(0, MAX_ACCOUNT_PROJECTS).map(([name]) => name),
+                projectTotals: byTokens.slice(0, MAX_ACCOUNT_DETAIL_PROJECTS).map(([label, processed]) => ({ label, processed })),
+            };
+        })
         .sort((a, b) => b.totals.processed - a.totals.processed || compareText(a.key, b.key));
     const listedSessions = sessionRows
         .sort((a, b) => b.totals.processed - a.totals.processed || (b.lastTs ?? 0) - (a.lastTs ?? 0) || compareText(a.sessionId, b.sessionId) || compareText(a.provider, b.provider))
@@ -723,10 +761,10 @@ export function ownerAt(owners: readonly OwnerSpan[], ts: number): SessionOwner 
     return owners[low - 1]?.owner ?? owners[0]?.owner ?? null;
 }
 
-/** A session's accounts, by when each was first used in the range: the first few, and how many more. */
-function firstUsed(used: Map<string, number> | undefined): { accounts: string[]; moreAccounts: number } {
-    const keys = [...(used ?? [])].sort(([x, a], [y, b]) => a - b || compareText(x, y)).map(([key]) => key);
-    return { accounts: keys.slice(0, MAX_SESSION_ACCOUNTS), moreAccounts: Math.max(0, keys.length - MAX_SESSION_ACCOUNTS) };
+/** A session's accounts, by when each was first used in the range: the first few, with when, and how many more. */
+function firstUsed(used: Map<string, number> | undefined): { accounts: string[]; accountsSince: number[]; moreAccounts: number } {
+    const kept = [...(used ?? [])].sort(([x, a], [y, b]) => a - b || compareText(x, y)).slice(0, MAX_SESSION_ACCOUNTS);
+    return { accounts: kept.map(([key]) => key), accountsSince: kept.map(([, since]) => since), moreAccounts: Math.max(0, (used?.size ?? 0) - MAX_SESSION_ACCOUNTS) };
 }
 
 /**

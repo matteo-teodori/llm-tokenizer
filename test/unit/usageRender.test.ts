@@ -7,7 +7,7 @@ import { escapeHtml } from '../../src/html';
 import { emptyTotals, type UsageTotals } from '../../src/usage/aggregate';
 import { UNRECORDED_MODEL } from '../../src/usage/modelIds';
 import { parsePanelMessage } from '../../src/usage/panel';
-import { cutPercent, renderFragments, renderUsagePage, type PanelFragments, type PanelView } from '../../src/usage/render';
+import { DETAIL_ID, cutPercent, detailId, renderDetails, renderFragments, renderUsagePage, type PanelFragments, type PanelView } from '../../src/usage/render';
 import type { UsageReport } from '../../src/usage/report';
 
 /** Every way a transcript string could carry markup, in one. */
@@ -37,7 +37,19 @@ function report(overrides: Partial<UsageReport> = {}): UsageReport {
         models: [{ model: HOSTILE, variant: '1m', totals: t }],
         kinds: [{ kind: 'main', totals: t }],
         efforts: [{ effort: HOSTILE, totals: t }],
-        projects: [{ project: { kind: 'root', path: `/repo/${HOSTILE}` }, label: HOSTILE, sessions: 1, totals: t, models: [] }],
+        projects: [
+            {
+                project: { kind: 'root', path: `/repo/${HOSTILE}` },
+                projectKey: `root:/repo/${HOSTILE}`,
+                label: HOSTILE,
+                sessions: 1,
+                totals: t,
+                models: [],
+                agents: [{ provider: 'claude-code', processed: t.processed }],
+                accounts: [{ key: 'none', processed: t.processed }],
+                moreAccounts: 0,
+            },
+        ],
         sessions: [
             {
                 provider: 'claude-code',
@@ -45,7 +57,9 @@ function report(overrides: Partial<UsageReport> = {}): UsageReport {
                 project: { kind: 'root', path: `/repo/${HOSTILE}` },
                 label: HOSTILE,
                 accounts: ['none'],
+                accountsSince: [Date.UTC(2026, 9, 9, 10)],
                 moreAccounts: 0,
+                projectKey: `root:/repo/${HOSTILE}`,
                 firstTs: Date.UTC(2026, 9, 9, 10),
                 lastTs: Date.UTC(2026, 9, 9, 11, 30),
                 activeMs: 47 * 60_000,
@@ -58,7 +72,7 @@ function report(overrides: Partial<UsageReport> = {}): UsageReport {
         agent: 'all',
         agents: [{ provider: 'claude-code', sessions: 1, totals: t }],
         agentsSeen: ['claude-code'],
-        accounts: [{ key: 'none', provider: 'claude-code', owner: null, sessions: 1, totals: t, models: [], projects: [HOSTILE] }],
+        accounts: [{ key: 'none', provider: 'claude-code', owner: null, sessions: 1, totals: t, models: [], projects: [HOSTILE], projectTotals: [] }],
         accountsSeen: [{ key: 'none', owner: null, sessions: 1, firstTs: Date.UTC(2026, 9, 9, 10), lastTs: Date.UTC(2026, 9, 9, 11, 30), ordinal: null, organizationOrdinal: null, organizations: 0, plan: null }],
         accountNames: [],
         currentAccounts: [],
@@ -98,20 +112,130 @@ function view(overrides: Partial<PanelView> = {}): PanelView {
         refreshedAt: Date.UTC(2026, 9, 9, 12),
         formatTime: ms => new Date(ms).toISOString().slice(0, 16).replace('T', ' '),
         formatDate: ms => new Date(ms).toISOString().slice(0, 10),
+        open: [],
         ...overrides,
     };
 }
 
 const text = (f: PanelFragments) => f.controls + f.status + f.body + f.diagnostics;
 
+/** An account's key in `accountsLikeReport`: a Claude account and its organization. */
+const KEY_LIKE = '0f1e2d3c-4b5a-4968-8776-655443322110/a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+
+/** A report with two accounts seen, the first of them listed, and the sessions that record none. */
+function accountsLikeReport(overrides: Partial<UsageReport> = {}): UsageReport {
+    const t = totals(1_278);
+    const owner = { accountUuid: KEY_LIKE.split('/')[0], organizationUuid: KEY_LIKE.split('/')[1] };
+    return report({
+        accounts: [
+            { key: KEY_LIKE, provider: 'claude-code', owner, sessions: 1, totals: t, models: [], projects: ['p'], projectTotals: [{ label: 'p', processed: t.processed }] },
+            { key: 'none', provider: 'claude-code', owner: null, sessions: 1, totals: totals(10), models: [], projects: [], projectTotals: [] },
+        ],
+        accountsSeen: [
+            { key: KEY_LIKE, owner, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: null },
+            { key: 'none', owner: null, sessions: 1, firstTs: 1, lastTs: 2, ordinal: null, organizationOrdinal: null, organizations: 0, plan: null },
+        ],
+        ...overrides,
+    });
+}
+
+/** A row's details as its band shows them, opened on `v`: a session's by its agent and id, an account's by its key, a project's by its key. */
+function bandOf(v: PanelView, kind: 's' | 'a' | 'p', key: string): string {
+    const id = detailId(kind, key);
+    return renderDetails({ ...v, open: [id] })[id] ?? '';
+}
+
+/** A row's button that opens its details, as the page's script sees one. */
+interface FakeTwist {
+    dataset: { detail: string };
+    attributes: Record<string, string>;
+    setAttribute(name: string, value: string): void;
+    removeAttribute(name: string): void;
+    getAttribute(name: string): string | null;
+    closest(selector: string): unknown;
+    matches(selector: string): boolean;
+    focus(): void;
+}
+
+/** A row's band, as the page's script makes one: a row of one cell. */
+interface FakeBand {
+    className: string;
+    id: string;
+    cells: { colSpan: number; innerHTML: string }[];
+    writes: number;
+    insertCell(): { colSpan: number; innerHTML: string };
+    classList: { contains(name: string): boolean };
+    remove(): void;
+    previousElementSibling: unknown;
+    nextElementSibling: unknown;
+    getBoundingClientRect(): { top: number };
+}
+
 interface FakeRow {
     values: Record<string, string>;
     getAttribute(name: string): string | null;
+    classList: { contains(name: string): boolean; add(name: string): void; remove(name: string): void };
+    classes: Set<string>;
+    nextElementSibling: FakeRow | FakeBand | null;
+    after(node: FakeBand): void;
+    cells: unknown[];
+    twist: FakeTwist | null;
+    querySelector(selector: string): unknown;
+    contains(node: unknown): boolean;
+}
+
+/** Where `node`, a row or a band, is now, among every strip's pages. */
+const bodies: { rows: (FakeRow | FakeBand)[] }[] = [];
+const bodyOf = (node: unknown) => bodies.find(tbody => tbody.rows.includes(node as FakeRow));
+
+/** The id of a test row's details, by its label: as `detailId` makes one, 12 hex digits. */
+function detailOf(label: string): string {
+    return `ds${Buffer.from(label).toString('hex').padEnd(12, '0').slice(0, 12)}`;
+}
+
+/** A band as `createElement('tr')` gives the page's script one. */
+function fakeBand(): FakeBand {
+    const band: FakeBand = {
+        className: '',
+        id: '',
+        cells: [],
+        writes: 0,
+        insertCell() {
+            let html = '';
+            const cell = {
+                colSpan: 0,
+                get innerHTML() {
+                    return html;
+                },
+                set innerHTML(value: string) {
+                    html = value;
+                    band.writes++;
+                },
+            };
+            band.cells.push(cell);
+            return cell;
+        },
+        classList: { contains: name => band.className.split(' ').includes(name) },
+        remove() {
+            const tbody = bodyOf(band);
+            tbody?.rows.splice(tbody.rows.indexOf(band), 1);
+        },
+        get previousElementSibling() {
+            const tbody = bodyOf(band);
+            return tbody ? (tbody.rows[tbody.rows.indexOf(band) - 1] ?? null) : null;
+        },
+        get nextElementSibling() {
+            const tbody = bodyOf(band);
+            return tbody ? (tbody.rows[tbody.rows.indexOf(band) + 1] ?? null) : null;
+        },
+        getBoundingClientRect: () => ({ top: 300 }),
+    };
+    return band;
 }
 
 interface FakePage {
     classList: { contains(name: string): boolean };
-    tBodies: { rows: FakeRow[]; appendChild(row: FakeRow): void }[];
+    tBodies: { rows: (FakeRow | FakeBand)[]; appendChild(row: FakeRow | FakeBand): void }[];
     inert: boolean;
     parentElement: unknown;
     headers: { key: string; attributes: Record<string, string>; querySelector(): unknown; setAttribute(name: string, value: string): void }[];
@@ -126,7 +250,7 @@ interface FakePage {
  * Each double answers only the selectors the script should ask, as the DOM
  * would, and focus does nothing on an inert page, as in the DOM.
  */
-function fakeStrip(id: string, initial: string | undefined, keys: string[], rows: Record<string, string>[], perPage = 10) {
+function fakeStrip(id: string, initial: string | undefined, keys: string[], rows: Record<string, string>[], perPage = 10, opens = false) {
     const pages: FakePage[] = [];
     const count = Math.max(1, Math.ceil(rows.length / perPage));
     for (let p = 0; p < count; p++) {
@@ -162,9 +286,43 @@ function fakeStrip(id: string, initial: string | undefined, keys: string[], rows
             }),
         });
     }
-    rows.forEach((values, i) =>
-        pages[Math.floor(i / perPage)].tBodies[0].rows.push({ values, getAttribute: name => values[name.replace(/^data-k-/, '')] ?? null }),
-    );
+    pages.forEach(page => bodies.push(page.tBodies[0]));
+    // A row as a sort sees one: its keys; and, in a list whose rows open, its button, and its band beneath it once open.
+    rows.forEach((values, i) => {
+        const row: FakeRow = {
+            values,
+            getAttribute: name => values[name.replace(/^data-k-/, '')] ?? null,
+            classes: new Set(),
+            classList: { contains: name => row.classes.has(name), add: name => void row.classes.add(name), remove: name => void row.classes.delete(name) },
+            get nextElementSibling() {
+                const tbody = bodyOf(row);
+                return tbody ? (tbody.rows[tbody.rows.indexOf(row) + 1] ?? null) : null;
+            },
+            after(node) {
+                const tbody = bodyOf(row);
+                tbody?.rows.splice(tbody.rows.indexOf(row) + 1, 0, node);
+            },
+            cells: keys.map(() => ({})),
+            twist: null,
+            querySelector: selector => (selector === 'button.twist' ? row.twist : null),
+            contains: node => node === row || node === row.twist,
+        };
+        if (opens) {
+            const attributes: Record<string, string> = {};
+            row.twist = {
+                dataset: { detail: detailOf(values.label) },
+                attributes,
+                setAttribute: (name, value) => (attributes[name] = value),
+                removeAttribute: name => delete attributes[name],
+                getAttribute: name => (name === 'data-detail' ? detailOf(values.label) : (attributes[name] ?? null)),
+                closest: selector => (selector === 'tr' ? row : selector === '.pages' ? strip : selector === '.pages > .page' ? pages.find(page => page.tBodies[0].rows.includes(row)) : null),
+                matches: selector => selector === 'button' || selector === 'button.twist',
+                focus: () => strip.focusedOn.push(`twist ${values.label}`),
+            };
+        }
+        pages[Math.floor(i / perPage)].tBodies[0].rows.push(row);
+    });
+    const twists = () => pages.flatMap(page => page.tBodies[0].rows.flatMap(r => ('twist' in r && r.twist ? [r.twist] : [])));
     const strip = {
         id,
         dataset: { sort: initial, pageRows: String(perPage), rows: String(rows.length) },
@@ -180,10 +338,24 @@ function fakeStrip(id: string, initial: string | undefined, keys: string[], rows
             }
             this.scrollLeft = options.left;
         },
-        querySelectorAll: (selector: string) => (selector === 'th' ? pages.flatMap(page => page.headers) : []),
-        /** Row labels, page by page, in the order shown. */
-        pages: () => pages.map(page => page.tBodies[0].rows.map(r => r.values.label)),
-        order: () => pages.flatMap(page => page.tBodies[0].rows.map(r => r.values.label)),
+        // Its header cells, the only ones a sort reads, its rows' buttons and its bands.
+        querySelectorAll: (selector: string) =>
+            selector === 'thead th'
+                ? pages.flatMap(page => page.headers)
+                : selector === 'button[data-detail]'
+                  ? twists()
+                  : selector === 'tr.detail'
+                    ? pages.flatMap(page => page.tBodies[0].rows.filter(r => r.classList.contains('detail')))
+                    : [],
+        querySelector: (selector: string) =>
+            selector === '.page:not([inert]) button[data-detail]' ? (pages.find(page => !page.inert)?.tBodies[0].rows.find(r => 'twist' in r && r.twist) as FakeRow | undefined)?.twist ?? null : null,
+        /** Its rows' buttons, in the order shown. */
+        twists: () => twists(),
+        /** The rows in the order shown, bands included, as each band's id or each row's label. */
+        shown: () => pages.flatMap(page => page.tBodies[0].rows.map(r => ('values' in r ? r.values.label : r.id))),
+        /** Row labels, page by page, in the order shown: bands are no rows. */
+        pages: () => pages.map(page => page.tBodies[0].rows.flatMap(r => ('values' in r ? [r.values.label] : []))),
+        order: () => pages.flatMap(page => page.tBodies[0].rows.flatMap(r => ('values' in r ? [r.values.label] : []))),
         /** The pages that can be reached. */
         reachable: () => pages.flatMap((page, i) => (page.inert ? [] : [i])),
         /** A column's aria-sort, as every page's header says it: two different ones joined with |. */
@@ -254,6 +426,8 @@ function livePage(
     found?: (selector: string) => unknown,
     /** What the editor kept of the page when it was hidden: vscode.getState(). */
     saved?: unknown,
+    /** The sections' headings, the reader's places on the page, in the order shown. */
+    anchors: () => unknown[] = () => [],
 ) {
     const html = renderUsagePage('n0nce', "default-src 'none'", fragments);
     const script = /<script nonce="n0nce">([\s\S]*)<\/script>/.exec(html)?.[1];
@@ -265,6 +439,11 @@ function livePage(
     const details = { current: { open: false } as { open: boolean } | null };
     const focused: string[] = [];
     const written: string[] = [];
+    // Each list's Collapse All, and the live region no update writes over.
+    const collapses = new Map<string, { dataset: { collapse: string }; hidden: boolean }>();
+    const collapseOf = (id: string) => collapses.get(id) ?? (collapses.set(id, { dataset: { collapse: id }, hidden: true }), collapses.get(id)!);
+    const live = { textContent: '' };
+    const selection = { isCollapsed: true, anchorNode: null as unknown };
     const document = {
         activeElement: null as unknown,
         hasFocus: () => true,
@@ -272,7 +451,11 @@ function livePage(
         getElementById: (id: string) =>
             id === 'diagnostics'
                 ? details.current
-                : (strips.find(s => s.id === id) ?? {
+                : id === 'live'
+                  ? live
+                  : id.startsWith('band-')
+                    ? (strips.flatMap(strip => strip.children.flatMap(page => page.tBodies[0].rows)).find(r => 'id' in r && r.id === id) ?? null)
+                    : (strips.find(s => s.id === id) ?? {
                       set innerHTML(_html: string) {
                           // The update writes the slots; what it wrote is the new DOM.
                           written.push(id);
@@ -285,24 +468,43 @@ function livePage(
                       querySelector: () => null,
                       querySelectorAll: () => [],
                   }),
-        querySelectorAll: (selector: string) => (selector === '.pages' ? strips : []),
+        querySelectorAll: (selector: string) =>
+            selector === '.pages'
+                ? strips
+                : selector.startsWith('#body [data-anchor] h2')
+                  ? anchors()
+                  : selector === '#body button[data-detail]'
+                  ? strips.flatMap(strip => strip.twists())
+                  : selector === '#body [data-collapse]'
+                    ? strips.map(strip => collapseOf(strip.id))
+                    : [],
+        createElement: (tag: string) => (tag === 'tr' ? fakeBand() : {}),
         querySelector: (selector: string) => {
             const pager = /^nav\[data-pages="([^"]+)"\]$/.exec(selector);
-            return found?.(selector) ?? (pager ? (pagers.find(p => p.dataset.pages === pager[1]) ?? null) : { focus: () => focused.push(selector) });
+            // A reader's place no test made is not there, as the DOM finds none.
+            const place = /^(\[data-anchor=|button\[data-detail=)/.test(selector);
+            return found?.(selector) ?? (pager ? (pagers.find(p => p.dataset.pages === pager[1]) ?? null) : place ? null : { focus: () => focused.push(selector) });
         },
         // Kept apart by phase: scrollend does not bubble, so only a listener
         // that captures it hears it from a strip.
         addEventListener: (name: string, fn: (e: unknown) => void, capture?: boolean) => (listeners[capture === true ? `${name} capture` : name] = fn),
     };
     const kept = { state: saved };
+    const timers: (() => void)[] = [];
     const window = {
         origin: ORIGIN,
         scrollY: 0,
+        innerHeight: 800,
         scrolledTo: [] as number[],
+        scrolledBy: [] as unknown[],
         scrollTo(_x: number, y: number) {
             this.scrollY = y;
             this.scrolledTo.push(y);
         },
+        scrollBy(...by: unknown[]) {
+            this.scrolledBy.push(by);
+        },
+        getSelection: () => selection,
         addEventListener: (name: string, fn: (e: unknown) => void) => (listeners[`window:${name}`] = fn),
         matchMedia: (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' && motion.systemReduced === true }),
     };
@@ -313,6 +515,8 @@ function livePage(
         // A frame at once, as if it had come: no frame is left waiting, so 0, as none.
         requestAnimationFrame: (fn: () => void) => (fn(), 0),
         Intl,
+        setTimeout: (fn: () => void) => (timers.push(fn), timers.length),
+        clearTimeout: () => undefined,
     });
     return {
         posted,
@@ -321,8 +525,23 @@ function livePage(
         details,
         document,
         window,
+        live,
+        selection,
+        collapseOf,
+        /** Run what the page left for later: Copied going back to Copy, say. */
+        elapse: () => timers.splice(0).forEach(fn => fn()),
+        /** A key pressed where focus is: keydown, which bubbles. */
+        press: (key: string) => {
+            let stopped = false;
+            listeners.keydown?.({ key, stopPropagation: () => (stopped = true) });
+            return stopped;
+        },
+        /** A click on a row itself, not on a button in it. */
+        clickRow: (row: unknown) => listeners.click({ target: { closest: (selector: string) => (selector === 'button' ? null : selector === 'tbody tr' ? row : null) } }),
+        /** The host's answer to a row opened: its details. */
+        details_: (posted: Record<string, string>) => listeners['window:message']({ origin: ORIGIN, data: { type: 'details', details: posted } }),
         /** What the page keeps for when it comes back: vscode.setState()'s last. */
-        kept: () => kept.state as { scrollY?: number; sorts?: Record<string, unknown>; at?: Record<string, number>; diagnostics?: boolean } | undefined,
+        kept: () => kept.state as { scrollY?: number; anchor?: unknown; sorts?: Record<string, unknown>; at?: Record<string, number>; diagnostics?: boolean; opened?: string[] } | undefined,
         /** The window scrolled by the reader: scroll, which the page listens for. */
         scroll: (y: number) => ((window.scrollY = y), listeners['window:scroll']?.({})),
         /** Diagnostics opened or closed: toggle, which does not bubble, fired at it. */
@@ -776,7 +995,12 @@ suite('usage page', () => {
         whole.thinking = 996;
         const part = totals(194_903);
         const body = renderFragments(
-            view({ report: report({ totals: whole, projects: [{ project: { kind: 'root', path: '/repo/a' }, label: 'a', sessions: 1, totals: part, models: [] }] }) }),
+            view({
+                report: report({
+                    totals: whole,
+                    projects: [{ project: { kind: 'root', path: '/repo/a' }, projectKey: 'root:/repo/a', label: 'a', sessions: 1, totals: part, models: [], agents: [], accounts: [], moreAccounts: 0 }],
+                }),
+            }),
         ).body;
         assert.ok(body.includes('<td class="num">19.4%</td>'), 'the share rounded up');
         assert.ok(body.includes('99% of output was thinking'), 'the thinking share rounded up');
@@ -1022,7 +1246,7 @@ suite('usage page', () => {
         page.toggle();
         assert.strictEqual(kept().diagnostics, true);
         page.scroll(640);
-        assert.deepStrictEqual(kept(), { scrollY: 640, sorts: { sessions: { key: 'label', ascending: true } }, at: { sessions: 1 }, diagnostics: true });
+        assert.deepStrictEqual(kept(), { scrollY: 640, anchor: null, sorts: { sessions: { key: 'label', ascending: true } }, at: { sessions: 1 }, diagnostics: true, opened: [] });
     });
 
     test('a page brought back from its HTML is where it was hidden: its scroll, each list\'s sort and page, an open Diagnostics', () => {
@@ -1045,7 +1269,14 @@ suite('usage page', () => {
         assert.deepStrictEqual(strip.reachable(), [0]);
         plain.click(strip.button('label'));
         plain.click(next.button('next'));
-        assert.deepStrictEqual(JSON.parse(JSON.stringify(plain.kept())), { scrollY: 0, sorts: { sessions: { key: 'label', ascending: true } }, at: { sessions: 1 }, diagnostics: false });
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(plain.kept())), {
+            scrollY: 0,
+            anchor: null,
+            sorts: { sessions: { key: 'label', ascending: true } },
+            at: { sessions: 1 },
+            diagnostics: false,
+            opened: [],
+        });
     });
 
     test("focus on a table's header returns to that table's, not to the first one with the same key", () => {
@@ -1092,9 +1323,9 @@ suite('usage page', () => {
     test('a long list pages sideways, ten rows a page, the first in view, with a pager that says which rows those are', () => {
         const body = renderFragments(view({ report: report({ sessions: manySessions(23) }) })).body;
         // Three pages of sessions and the one of projects, each with its own header.
-        assert.strictEqual((body.match(/<table class="page"/g) ?? []).length, 4);
+        assert.strictEqual((body.match(/<table class="page[ "]/g) ?? []).length, 4);
         assert.strictEqual((body.match(/data-sort-key="active"/g) ?? []).length, 3);
-        assert.strictEqual((body.match(/<table class="page" inert>/g) ?? []).length, 2, 'a page out of view can be reached as rendered');
+        assert.strictEqual((body.match(/<table class="page opens" inert>/g) ?? []).length, 2, 'a page out of view can be reached as rendered');
         assert.strictEqual((body.match(/<tr data-k-started/g) ?? []).length, 23);
         assert.ok(body.includes('<div class="pages" id="sessions" role="region" aria-label="Sessions" data-rows="23" data-page-rows="10" data-sort="processed" data-ascending="false">'));
         assert.ok(body.includes('<nav class="pager" data-pages="sessions" aria-label="Sessions, by page">'));
@@ -1103,7 +1334,7 @@ suite('usage page', () => {
         // Ten or fewer: one page, and no pager.
         const few = renderFragments(view({ report: report({ sessions: manySessions(10) }) })).body;
         assert.ok(!few.includes('<nav class="pager"'));
-        assert.strictEqual((few.match(/<table class="page"/g) ?? []).length, 2);
+        assert.strictEqual((few.match(/<table class="page[ "]/g) ?? []).length, 2);
         assert.ok(!few.includes(' inert'));
     });
 
@@ -1251,15 +1482,34 @@ suite('usage page', () => {
         assert.deepStrictEqual(page.focused, ['#limits']);
     });
 
+    test('High Contrast and forced colours: an open row dotted, as a list marks a selection, a focused one ringed solid, and the triangle in the text colour', () => {
+        const html = renderUsagePage('n0nce', "default-src 'none'", renderFragments(view()));
+        assert.ok(html.includes('body.vscode-high-contrast tr.open { outline: 1px dotted var(--vscode-contrastActiveBorder); outline-offset: -1px; }'));
+        // A hovered row dashed, but not the focused one, whose ring the dashes would hide.
+        assert.ok(html.includes('body.vscode-high-contrast table.opens tbody tr:not(.detail):not(.open):not(:has(button.twist:focus-visible)):hover { outline: 1px dashed'));
+        assert.ok(
+            html.includes(
+                '@media (forced-colors: active) {\n' +
+                    '    tr.open { outline: 1px dotted Highlight; outline-offset: -1px; }\n' +
+                    '    table.opens tr:has(button.twist:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }\n' +
+                    '    button.twist::before { forced-color-adjust: none; border-color: transparent transparent transparent ButtonText; }\n',
+            ),
+        );
+    });
+
     test("in a narrow panel only a project's name is cut, its title whole; every figure wraps", () => {
         const fragments = renderFragments(view({ report: report({ sessions: manySessions(12) }) }));
         const html = renderUsagePage('n0nce', "default-src 'none'", fragments);
-        assert.ok(html.includes('table.page td.label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }'));
-        assert.ok(html.includes('table.page td, table.page th button { overflow-wrap: anywhere; }'));
-        assert.ok(!/table\.page td,[^{]*\{[^}]*nowrap/.test(html), 'a figure can be cut');
-        // The project's cell is the one cut, and its title holds the whole name.
+        assert.ok(html.includes('table.page :is(td, th).label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }'));
+        assert.ok(html.includes('table.page :is(td, tbody th), table.page th button { overflow-wrap: anywhere; }'));
+        assert.ok(!/table\.page :is\(td, tbody th\),[^{]*\{[^}]*nowrap/.test(html), 'a figure can be cut');
+        // A session's start, its row's header and the button that opens it, wraps as the cell it was did.
+        assert.ok(html.includes('table.page tbody th:not(.label) button.twist { white-space: normal; }'));
+        assert.ok(fragments.body.includes('<th scope="row" class="opener"><button type="button" class="twist"'), 'a session row header is no label');
+        // The project's cell is the one cut, and its title holds the whole name: a session's, and a project's row header.
         assert.ok(fragments.body.includes(`<td class="label"><span title="${'p0'}">p0</span></td>`));
-        assert.strictEqual((fragments.body.match(/<td class="label">/g) ?? []).length, 12 + 1, 'every project cell, of the sessions and of the projects');
+        assert.strictEqual((fragments.body.match(/<td class="label">/g) ?? []).length, 12, "every session's project cell");
+        assert.ok(/<th scope="row" class="opener label"><button type="button" class="twist" data-detail="dp[0-9a-f]{12}" aria-expanded="false"><span title="/.test(fragments.body), 'the project row');
         // Each list's strip is named, so that one with nothing focusable in it is named when Tab reaches it.
         for (const [id, name] of [['sessions', 'Sessions'], ['projects', 'Projects'], ['limits', 'Usage limits reached']]) {
             assert.ok(fragments.body.includes(`<div class="pages" id="${id}" role="region" aria-label="${name}"`), id);
@@ -1338,18 +1588,19 @@ suite('usage page', () => {
         assert.deepStrictEqual([accounts.reachable(), focusedOn], [[1], [1]]);
     });
 
-    test("a session's or a project's tokens name their models on hover, each with its share, cut", () => {
+    test("a session's or a project's details name every model its tokens went through, each with its share, cut; the row its figure alone", () => {
         const models = (shares: number[]) => shares.map((n, i) => ({ model: i === 0 ? HOSTILE : `claude-model-${i}`, variant: i === 0 ? '1m' : null, totals: totals(n) }));
         const session = { ...report().sessions[0], totals: totals(1_000), models: models([996, 4]) };
         const project = { ...report().projects[0], totals: totals(1_000), models: models([500, ...Array.from({ length: 9 }, () => 50)]) };
-        const body = renderFragments(view({ report: report({ sessions: [session], projects: [project] }), modelLabel: id => (id === HOSTILE ? HOSTILE : id.toUpperCase()) })).body;
+        const v = view({ report: report({ sessions: [session], projects: [project] }), modelLabel: id => (id === HOSTILE ? HOSTILE : id.toUpperCase()) });
+        const body = renderFragments(v).body;
+        assert.ok(body.includes('<td class="num">1,000</td>') && !body.includes('CLAUDE-MODEL-1'), body);
         // 99.6% is not all of it, and a transcript's model id is escaped.
-        assert.ok(body.includes('title="&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp; (1m) 99%, CLAUDE-MODEL-1 0.4%">1,000</span>'), body);
-        // Eight named, the rest counted.
-        assert.ok(body.includes('CLAUDE-MODEL-7 5.0%, and 2 more">1,000</span>'), body);
-        // A row with nothing to name has no title.
-        const bare = renderFragments(view()).body;
-        assert.ok(bare.includes('<td class="num">1,278</td>'));
+        const sessionBand = bandOf(v, 's', `claude-code\u0000${session.sessionId}`);
+        assert.ok(sessionBand.includes('>&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp; (1m)</div>') && sessionBand.includes('>99%</div>') && sessionBand.includes('>0.4%</div>'), sessionBand);
+        // Every one of them, past the eight a hover named.
+        const projectBand = bandOf(v, 'p', project.projectKey);
+        assert.ok(projectBand.includes('>CLAUDE-MODEL-9</div>') && !projectBand.includes(' more'), projectBand);
     });
 
     /** A report of three accounts: one Claude Code is signed in to now, one it never named, and the sessions that record none. */
@@ -1364,9 +1615,9 @@ suite('usage page', () => {
         const half = { ...t, processed: Math.floor(t.processed / 2) };
         return report({
             accounts: [
-                { key: `${A}/${ORG}`, provider: 'claude-code', owner: ownerA, sessions: 2, totals: half, models: [], projects: ['one', 'two'] },
-                { key: `${B}/`, provider: 'claude-code', owner: ownerB, sessions: 1, totals: { ...t, processed: 300 }, models: [], projects: [HOSTILE] },
-                { key: 'none', provider: 'claude-code', owner: null, sessions: 4, totals: { ...t, processed: 100 }, models: [], projects: ['old'] },
+                { key: `${A}/${ORG}`, provider: 'claude-code', owner: ownerA, sessions: 2, totals: half, models: [], projects: ['one', 'two'], projectTotals: [] },
+                { key: `${B}/`, provider: 'claude-code', owner: ownerB, sessions: 1, totals: { ...t, processed: 300 }, models: [], projects: [HOSTILE], projectTotals: [] },
+                { key: 'none', provider: 'claude-code', owner: null, sessions: 4, totals: { ...t, processed: 100 }, models: [], projects: ['old'], projectTotals: [] },
             ],
             accountsSeen: [
                 { key: `${A}/${ORG}`, owner: ownerA, sessions: 2, firstTs: Date.UTC(2026, 9, 1, 9), lastTs: Date.UTC(2026, 9, 9, 11), ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: null },
@@ -1391,15 +1642,21 @@ suite('usage page', () => {
         // Before the projects: the larger grouping first.
         assert.ok(body.indexOf('<h2>Accounts</h2>') < body.indexOf('<h2>Projects</h2>'));
         // Claude Code's own label, escaped; the one it never named numbered by first use.
-        assert.ok(body.includes(`a@example.com (${HOSTILE_ESCAPED})</span><span class="badge">signed in now</span>`), body);
-        assert.ok(body.includes('>Account 2</span>') && body.includes('>Not recorded</span>'));
+        assert.ok(body.includes(`a@example.com (${HOSTILE_ESCAPED})</button><span class="badge">signed in now</span>`), body);
+        assert.ok(body.includes('>Account 2</button>') && body.includes('>Not recorded</button>'));
         // What tells them apart, below each: when it was used and in which projects.
         assert.ok(body.includes('<div class="account-hint">2026-10-01 – 2026-10-09 · one, two</div>'));
         assert.ok(body.includes(`<div class="account-hint">2026-10-03 – 2026-10-04 · ${HOSTILE_ESCAPED}</div>`));
         // The sessions that record none, told apart the same way.
         assert.ok(body.includes('<div class="account-hint">2026-09-01 – 2026-09-30 · old</div>'));
-        // Its ids on hover, whole, as the setting keys names by them, and when it was used: its requests, or its limits where a session made none.
-        assert.ok(body.includes(`Account ${ID_A}\nOrganization a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d\nUsed from 2026-10-01`));
+        // Its ids in its details, whole, as the setting keys names by them, each with its Copy, and when it was used: its requests, or its limits where a session made none.
+        const details = bandOf(view({ report: accountsReport() }), 'a', KEY_A);
+        const id = detailId('a', KEY_A);
+        assert.ok(details.includes(`<span class="id">${ID_A}</span><button type="button" class="copy" data-band="${id}" data-detail-action="copy-account" data-copy="${ID_A}" aria-label="Copy account ID">Copy</button>`), details);
+        assert.ok(details.includes(`${HOSTILE_ESCAPED} · <span class="id">a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d</span>`), details);
+        assert.ok(details.includes('2026-10-01 09:00 to 2026-10-09 11:00, over the whole history') && details.includes('Claude Code is signed in to it now'), details);
+        // The sessions that record none say why, among the reasons the Claude app.
+        assert.ok(bandOf(view({ report: accountsReport() }), 'a', 'none').includes('those run from the Claude app, whose Claude Code records none (as of version 2.1.331)'));
         // A button to name each recorded account, by its agent, its id, its row's key and its name; none for the sessions that record none.
         assert.ok(body.includes(`data-action="nameAccount" data-agent="claude-code" data-account="${ID_A}" data-key="${KEY_A}" aria-label="Name a@example.com (${HOSTILE_ESCAPED})"`), body);
         assert.ok(body.includes(`data-action="nameAccount" data-agent="claude-code" data-account="${ID_B}" data-key="${ID_B}/" aria-label="Name Account 2"`));
@@ -1628,15 +1885,21 @@ suite('usage page', () => {
             ],
         });
         const fragments = renderFragments(view({ report: both }));
-        assert.ok(fragments.body.includes('\nAccount: Account 2"'), 'the session');
+        assert.ok(bandOf(view({ report: both }), 's', `claude-code\u0000${both.sessions[0].sessionId}`).includes('<dt>Account</dt><dd>Account 2 from 2026-10-09 10:00</dd>'), 'the session');
         assert.ok(fragments.body.includes('<li><span>Account 2: five hour limit, 2 requests refused from'));
         assert.ok(fragments.body.includes(`<li><span>a@example.com (${HOSTILE_ESCAPED}): five hour limit, 1 request refused`));
         assert.ok(fragments.body.includes('Each for its whole account, whichever project hit them'));
         assert.deepStrictEqual([fragments.copy.header.at(-1), fragments.copy.rows[0]?.at(-1)], ['account', 'Account 2']);
         assert.ok(fragments.copy.notes.some(n => n.startsWith("account is the account a session's requests were made with")));
         // A session resumed under another account names both, the first used first.
-        const resumed = renderFragments(view({ report: accountsReport({ sessions: [{ ...both.sessions[0], accounts: [KEY_A, `${ID_B}/`] }] }) }));
-        assert.ok(resumed.body.includes(`\nAccounts: a@example.com (${HOSTILE_ESCAPED}), then Account 2"`), 'the session resumed');
+        const twice = accountsReport({ sessions: [{ ...both.sessions[0], accounts: [KEY_A, `${ID_B}/`], accountsSince: [Date.UTC(2026, 9, 9, 10), Date.UTC(2026, 9, 9, 11)] }] });
+        const resumed = renderFragments(view({ report: twice }));
+        assert.ok(
+            bandOf(view({ report: twice }), 's', `claude-code\u0000${both.sessions[0].sessionId}`).includes(
+                `<dt>Accounts</dt><dd>a@example.com (${HOSTILE_ESCAPED}) from 2026-10-09 10:00, then Account 2 from 2026-10-09 11:00</dd>`,
+            ),
+            'the session resumed',
+        );
         const copied = resumed.copy.rows[0]?.at(-1) ?? '';
         assert.ok(copied.startsWith('a@example.com (') && copied.endsWith('; Account 2'), copied);
         // One account alone hit any, with others on the page: still whose.
@@ -1728,10 +1991,11 @@ suite('usage page', () => {
     });
 
     test('names you give stand in place of the email, and say what Claude Code calls the account on hover', () => {
-        const { body, controls } = renderFragments(view({ report: accountsReport(), givenNames: { [ID_A]: 'Work', [ID_B]: '<b>Old</b>' } }));
-        assert.ok(body.includes(`>Work (${HOSTILE_ESCAPED})</span>`));
-        assert.ok(body.includes(`Claude Code calls it a@example.com (${HOSTILE_ESCAPED})`));
-        assert.ok(body.includes('>&lt;b&gt;Old&lt;/b&gt;</span>') && !body.includes('<b>Old</b>'));
+        const named = view({ report: accountsReport(), givenNames: { [ID_A]: 'Work', [ID_B]: '<b>Old</b>' } });
+        const { body, controls } = renderFragments(named);
+        assert.ok(body.includes(`>Work (${HOSTILE_ESCAPED})</button>`));
+        assert.ok(bandOf(named, 'a', KEY_A).includes(`<dt>Claude Code calls it</dt><dd>a@example.com (${HOSTILE_ESCAPED})</dd>`));
+        assert.ok(body.includes('>&lt;b&gt;Old&lt;/b&gt;</button>') && !body.includes('<b>Old</b>'));
         assert.ok(body.includes(`data-account="${ID_A}" data-key="${KEY_A}" aria-label="Rename Work (${HOSTILE_ESCAPED})" title="Rename this account in this panel">Rename…</button>`));
         assert.ok(controls.includes('>&lt;b&gt;Old&lt;/b&gt;</option>'));
     });
@@ -1745,10 +2009,14 @@ suite('usage page', () => {
         assert.ok(body.includes('<button type="button" data-sort-key="active">Active</button>'));
         assert.ok(body.includes('data-k-active="20000"') && body.includes('data-k-active="7520000"'));
         // Under a minute is said so, never 0 min.
-        assert.ok(body.includes('>&lt; 1 min</span>') && !body.includes('>0 min<'));
-        assert.ok(body.includes('>2 h 5 min</span>'));
-        // From first to last stays at hand, on the cell.
-        assert.ok(body.includes('title="Requests from 2026-10-09 10:00 to 2026-10-09 11:30"'));
+        assert.ok(body.includes('<td class="num">&lt; 1 min</td>') && !body.includes('>0 min<'));
+        assert.ok(body.includes('<td class="num">2 h 5 min</td>'));
+        // Its first and last request in the range, in its details.
+        assert.ok(
+            bandOf(view({ report: report({ sessions: [quick, long] }) }), 's', 'claude-code\u0000long').includes(
+                '<dt>Requests</dt><dd>3 in 7 days, 2026-10-09 10:00 to 2026-10-09 11:00 · active 2 h 5 min</dd>',
+            ),
+        );
         assert.ok(body.includes("Active is a session's time between requests in this range, its subagents' included, leaving out every pause of over 15 minutes"));
         assert.ok(!/>Span</.test(body) && !body.includes('first request to its last'));
         const active = fragments.copy.header.indexOf('active_minutes');
@@ -1758,9 +2026,371 @@ suite('usage page', () => {
     });
 });
 
+suite("usage page, the reader's place", () => {
+    /** A section's heading where the window shows it, `top` from the window's top. */
+    const heading = (anchor: string, top: number) => ({
+        top,
+        getBoundingClientRect() {
+            return { top: this.top, bottom: this.top + 20 };
+        },
+        closest: (selector: string) => (selector === '[data-anchor]' ? { dataset: { anchor } } : null),
+        matches: (selector: string) => selector === 'h2',
+    });
+
+    test('an update that grows the page above the reader keeps them where they were: the browser loses the place to a region written anew', () => {
+        // Once the body is written anew with a banner above, the headings below it are 60 lower.
+        const ref = { written: [] as string[] };
+        const before = heading('sessions', 100);
+        const after = heading('sessions', 160);
+        const sessions = () => (ref.written.includes('body') ? after : before);
+        const page = livePage(
+            renderFragments(view()),
+            [],
+            [],
+            {},
+            selector => (selector === '[data-anchor="sessions"] h2' ? sessions() : null),
+            undefined,
+            () => [heading('days', -400), sessions()],
+        );
+        ref.written = page.written;
+        // Scrolled down the page, as a heading 400 px above the window says.
+        page.window.scrollY = 900;
+        page.update(renderFragments(view({ reading: { by: 'this window' } })), []);
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.window.scrolledBy)), [[0, 60]]);
+        // And where it is, kept: the first heading at the window's top or below it.
+        page.scroll(10);
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.kept()?.anchor)), { sel: '[data-anchor="sessions"] h2', top: 160 });
+    });
+
+    test("at the page's top, the first data written in, above the placeholder that was there, is what the reader sees: no place is held there, as the browser holds none", () => {
+        const ref = { written: [] as string[] };
+        // Diagnostics' heading, the only place a page with no data yet has, pushed down by the report written above it.
+        const summary = {
+            getBoundingClientRect: () => ({ top: ref.written.includes('body') ? 1400 : 120, bottom: (ref.written.includes('body') ? 1400 : 120) + 20 }),
+            closest: () => null,
+            matches: (selector: string) => selector === '#diagnostics > summary',
+        };
+        const page = livePage(renderFragments(view({ report: undefined })), [], [], {}, selector => (selector === '#diagnostics > summary' ? summary : null), undefined, () => [summary]);
+        ref.written = page.written;
+        page.update(renderFragments(view()), []);
+        assert.deepStrictEqual([page.window.scrolledBy, page.window.scrolledTo], [[], []]);
+        // Nor is one kept for when the page comes back.
+        page.scroll(0);
+        assert.strictEqual(page.kept()?.anchor, null);
+    });
+
+    test("a row the window's top edge cuts is still where the reader is: one clicked there opens beneath itself, not above the window", () => {
+        const row = {
+            getBoundingClientRect: () => ({ top: -8, bottom: 14 }),
+            closest: () => null,
+            matches: (selector: string) => selector === 'button.twist',
+            dataset: { detail: 'dp0123456789ab' },
+        };
+        const page = livePage(renderFragments(view()), [], [], {}, undefined, undefined, () => [heading('days', -400), row, heading('sessions', 100)]);
+        page.scroll(300);
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.kept()?.anchor)), { sel: 'button[data-detail="dp0123456789ab"]', top: -8 });
+    });
+
+    test('a page brought back goes back to what it was at, though what is above it changed; to its scroll where that is gone, or no place this page names', () => {
+        const sessions = heading('sessions', 300);
+        const at = (saved: unknown, found: unknown) => livePage(renderFragments(view()), [], [], {}, () => found, saved, () => [sessions]).window;
+        const back = at({ anchor: { sel: '[data-anchor="sessions"] h2', top: 40 }, scrollY: 640 }, sessions);
+        assert.deepStrictEqual([JSON.parse(JSON.stringify(back.scrolledBy)), back.scrolledTo], [[[0, 260]], []]);
+        const gone = at({ anchor: { sel: '[data-anchor="sessions"] h2', top: 40 }, scrollY: 640 }, null);
+        assert.deepStrictEqual([gone.scrolledBy, gone.scrolledTo], [[], [640]]);
+        for (const sel of ['body', '[data-anchor="x"] h2, img', 'button[data-detail="ds<script>"]']) {
+            const other = at({ anchor: { sel, top: 40 }, scrollY: 640 }, sessions);
+            assert.deepStrictEqual([other.scrolledBy, other.scrolledTo], [[], [640]], sel);
+        }
+    });
+});
+
+suite('usage page, the details a row opens to', () => {
+    const sessionId = (provider: 'claude-code' | 'codex', id: string) => detailId('s', `${provider}\u0000${id}`);
+
+    test("a row's id is its kind and key, hashed: stable, apart for two agents' sessions of one id, and only what the page may send back", () => {
+        assert.strictEqual(sessionId('claude-code', 'x'), sessionId('claude-code', 'x'));
+        assert.notStrictEqual(sessionId('claude-code', 'x'), sessionId('codex', 'x'));
+        assert.notStrictEqual(detailId('p', 'x'), detailId('a', 'x'));
+        for (const id of [sessionId('claude-code', HOSTILE), detailId('a', 'none'), detailId('p', `root:/repo/${HOSTILE}`)]) {
+            assert.ok(DETAIL_ID.test(id), id);
+        }
+        // No path, id or label goes into the page's attributes.
+        const body = renderFragments(view()).body;
+        assert.ok(!/data-detail="[^"]*(img|repo|onerror)/.test(body));
+    });
+
+    test("each row's button opens its details: a session's start, a project's name, an account's label; a screen reader hears which session", () => {
+        const fragments = renderFragments(view({ report: report(), account: 'all' }));
+        const id = sessionId('claude-code', HOSTILE);
+        assert.ok(
+            fragments.body.includes(
+                `<th scope="row" class="opener"><button type="button" class="twist" data-detail="${id}" aria-expanded="false">2026-10-09 10:00<span class="sr-only">, ${HOSTILE_ESCAPED}</span></button></th>`,
+            ),
+            fragments.body,
+        );
+        assert.ok(fragments.body.includes(`<th scope="row" class="opener label"><button type="button" class="twist" data-detail="${detailId('p', `root:/repo/${HOSTILE}`)}" aria-expanded="false">`));
+        // Each list that opens has its Collapse All, hidden until two rows are open.
+        assert.ok(fragments.body.includes('<button type="button" class="collapse-all" data-collapse="sessions" hidden>Collapse All</button>'));
+        assert.ok(fragments.body.includes('<table class="page opens"'));
+        // The headers sort; the rows' headers are no column's.
+        assert.ok(!/<th scope="row"[^>]*aria-sort/.test(fragments.body));
+    });
+
+    test('a folder the panel would not copy, one with a tab in its name, gets no Copy, rather than one that says Copied and copies nothing', () => {
+        const base = report().sessions[0];
+        const tabbed = { ...base, sessionId: 'tabbed', project: { kind: 'root' as const, path: '/work/client\tdemo' } };
+        const id = detailId('s', `${tabbed.provider}\u0000tabbed`);
+        const band = renderDetails({ ...view({ report: report({ sessions: [tabbed] }) }), open: [id] })[id] ?? '';
+        assert.ok(band.includes('<span class="path">/work/client\tdemo</span>'), band);
+        assert.ok(!band.includes('data-detail-action="copy-path"'), band);
+        assert.ok(band.includes('data-detail-action="copy-session"'), band);
+    });
+
+    test('details come for the rows open alone, those the report holds: an id no row has is passed over', () => {
+        const id = sessionId('claude-code', HOSTILE);
+        assert.deepStrictEqual(Object.keys(renderFragments(view()).details), []);
+        assert.deepStrictEqual(Object.keys(renderFragments(view({ open: [id, detailId('s', 'gone')] })).details), [id]);
+        assert.deepStrictEqual(renderDetails({ ...view(), report: undefined, open: [id] }), {});
+    });
+
+    test("a session's details: its id and folder whole, each with its Copy, its requests and accounts, what it processed and its models; every record's text escaped", () => {
+        const v = view({ report: accountsLikeReport() });
+        const id = sessionId('claude-code', HOSTILE);
+        const band = renderDetails({ ...v, open: [id] })[id] ?? '';
+        assert.ok(band.startsWith(`<div class="band" role="group" aria-label="Session 2026-10-09 10:00, ${HOSTILE_ESCAPED}: details">`), band);
+        assert.ok(band.includes(`<dt>Session</dt><dd>Claude Code · <span class="id">${HOSTILE_ESCAPED}</span><button type="button" class="copy" data-band="${id}" data-detail-action="copy-session" data-copy="${HOSTILE_ESCAPED}" aria-label="Copy session ID">Copy</button></dd>`), band);
+        assert.ok(band.includes(`<dt>Folder</dt><dd><span class="path">/repo/${HOSTILE_ESCAPED}</span><button type="button" class="copy" data-band="${id}" data-detail-action="copy-path"`), band);
+        assert.ok(band.includes('<h3>Processed in 7 days</h3>') && band.includes('<h3>Models</h3>') && band.includes('<h3>Compactions in 7 days</h3>'), band);
+        // Its compaction's trigger is a record's text too.
+        assert.ok(band.includes(`· ${HOSTILE_ESCAPED}</span><span class="reason">160,000 → 12,000</span>`), band);
+        assert.ok(!band.includes('<img') && !band.includes('onerror=alert(1)>'));
+        // While the history is read, its figures are lower bounds, as the page's are.
+        const reading = renderDetails({ ...v, reading: { by: 'this window' }, open: [id] })[id] ?? '';
+        assert.ok(reading.includes('<dt>Requests</dt><dd>≥3 in 7 days'), reading);
+    });
+
+    test("an account's details offer Show Only where the page offers the account filter, whose choice it makes, and nowhere else", () => {
+        const id = detailId('a', KEY_LIKE);
+        const shown = renderDetails({ ...view({ report: accountsLikeReport() }), open: [id] })[id] ?? '';
+        assert.ok(shown.includes(`<button type="button" class="show-only" data-band="${id}" data-detail-action="show-only" data-key="${KEY_LIKE}">Show Only This Account</button>`), shown);
+        const none = detailId('a', 'none');
+        assert.ok((renderDetails({ ...view({ report: accountsLikeReport() }), open: [none] })[none] ?? '').includes('>Show Only These Sessions</button>'));
+        // One account alone in the history: no filter, so no Show Only.
+        const alone = accountsLikeReport({ accountsSeen: accountsLikeReport().accountsSeen.slice(0, 1) });
+        assert.ok(!(renderDetails({ ...view({ report: alone }), open: [id] })[id] ?? '').includes('show-only'));
+    });
+
+    test("a project's details: its agents where two worked in it, its accounts, and its largest sessions, those listed", () => {
+        const base = report();
+        const project = {
+            ...base.projects[0],
+            sessions: 7,
+            agents: [
+                { provider: 'codex' as const, processed: 900 },
+                { provider: 'claude-code' as const, processed: 378 },
+            ],
+            accounts: [{ key: 'none', processed: 1_278 }],
+            moreAccounts: 0,
+        };
+        const sessions = Array.from({ length: 6 }, (_, i) => ({ ...base.sessions[0], sessionId: `s${i}`, projectKey: project.projectKey }));
+        const v = view({ report: report({ projects: [project], sessions, agentsSeen: ['claude-code', 'codex'], accountsSeen: accountsLikeReport().accountsSeen }) });
+        const id = detailId('p', project.projectKey);
+        const band = renderDetails({ ...v, open: [id] })[id] ?? '';
+        assert.ok(band.includes('<dt>Agents</dt><dd>Codex 900 70% · Claude Code 378 29%</dd>'), band);
+        assert.ok(band.includes('<dt>Account</dt><dd>Not recorded 1.3K</dd>'), band);
+        // Five of its seven, the largest; two more, which Sessions lists.
+        assert.strictEqual((band.match(/<li>/g) ?? []).length, 5);
+        assert.ok(band.includes('…and 2 more in Sessions.'), band);
+    });
+
+    test("Codex's threads that record none say why, in their own words, with no id and no Name…", () => {
+        const owner = null;
+        const row = { key: 'codex:none', provider: 'codex' as const, owner, sessions: 2, totals: totals(10), models: [], projects: [], projectTotals: [] };
+        const seen = { key: 'codex:none', owner, sessions: 2, firstTs: 1, lastTs: 2, ordinal: null, organizationOrdinal: null, organizations: 0, plan: null };
+        const id = detailId('a', 'codex:none');
+        const band = renderDetails({ ...view({ report: report({ accounts: [row], accountsSeen: [seen] }) }), open: [id] })[id] ?? '';
+        assert.ok(band.includes('<dt>Why no account</dt><dd>Threads that record no account, as those Codex created before version 0.157'), band);
+        assert.ok(!band.includes('class="id"') && !band.includes('nameAccount'));
+    });
+});
+
+suite('usage page, rows that open', () => {
+    const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `s${String(i).padStart(2, '0')}`, processed: String(100 - i) }));
+    const strip = (n = 3) => fakeStrip('sessions', 'processed', ['label', 'processed'], rows(n), 10, true);
+    // Made in the page's own realm: read as the host reads them, as JSON.
+    const opened = (page: ReturnType<typeof livePage>) =>
+        JSON.parse(JSON.stringify(page.posted.filter(m => m.type === 'details').map(m => (m as unknown as { open: string[] }).open))) as string[][];
+    const bandAfter = (list: FakeStrip, label: string) => {
+        const shown = list.shown();
+        const next = shown[shown.indexOf(label) + 1];
+        return next?.startsWith('band-') ? next : null;
+    };
+
+    test("a row opens beneath itself, with what the host rendered or a placeholder until it comes, and closes again; its button says which", () => {
+        const list = strip();
+        const [zero, one] = list.twists();
+        const fragments = { ...renderFragments(view()), details: { [zero.dataset.detail]: '<div class="band">zero</div>' } };
+        const page = livePage(fragments, [list]);
+        page.click(zero);
+        assert.deepStrictEqual(bandAfter(list, 's00'), `band-${zero.dataset.detail}`);
+        const band = page.document.getElementById(`band-${zero.dataset.detail}`) as FakeBand;
+        assert.deepStrictEqual([band.cells[0].innerHTML, band.cells[0].colSpan], ['<div class="band">zero</div>', 2]);
+        assert.deepStrictEqual([zero.attributes['aria-expanded'], zero.attributes['aria-controls']], ['true', `band-${zero.dataset.detail}`]);
+        // One the host has not rendered yet: a placeholder, filled once its details come.
+        page.click(one);
+        const placeholder = page.document.getElementById(`band-${one.dataset.detail}`) as FakeBand;
+        assert.ok(placeholder.cells[0].innerHTML.includes('aria-busy="true"'));
+        page.details_({ [one.dataset.detail]: '<div class="band">one</div>' });
+        assert.strictEqual(placeholder.cells[0].innerHTML, '<div class="band">one</div>');
+        // Closed: taken out, and said so.
+        page.click(zero);
+        assert.deepStrictEqual([bandAfter(list, 's00'), zero.attributes['aria-expanded'], zero.attributes['aria-controls']], [null, 'false', undefined]);
+        assert.deepStrictEqual(opened(page), [[zero.dataset.detail], [zero.dataset.detail, one.dataset.detail], [one.dataset.detail]]);
+        // And kept, for when the page comes back.
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.kept()?.opened)), [one.dataset.detail]);
+    });
+
+    test('a sort moves each band with its row, and a page counts its rows alone', () => {
+        const list = strip(12);
+        const page = livePage(renderFragments(view()), [list]);
+        const s11 = list.twists()[11];
+        page.click(s11);
+        page.click(list.button('label'));
+        // s11 sorts last by label, and its band with it; page 1 holds ten rows, its band no row of them.
+        assert.deepStrictEqual(list.pages(), [rows(12).slice(0, 10).map(r => r.label), ['s10', 's11']]);
+        assert.deepStrictEqual(bandAfter(list, 's11'), `band-${s11.dataset.detail}`);
+        page.click(list.button('processed'));
+        page.click(list.button('processed'));
+        assert.deepStrictEqual(bandAfter(list, 's11'), `band-${s11.dataset.detail}`);
+    });
+
+    test('a click anywhere on a row opens it; not one that ends a selection made in it, nor one in its band', () => {
+        const list = strip();
+        const page = livePage(renderFragments(view()), [list]);
+        const row = list.twists()[0].closest('tr') as FakeRow;
+        page.clickRow(row);
+        assert.deepStrictEqual(opened(page), [[list.twists()[0].dataset.detail]]);
+        // A selection made in the row: copying from it closes nothing.
+        page.selection.isCollapsed = false;
+        page.selection.anchorNode = row;
+        page.clickRow(row);
+        assert.strictEqual(opened(page).length, 1);
+        page.selection.isCollapsed = true;
+        // A click in its band.
+        page.clickRow(page.document.getElementById(`band-${list.twists()[0].dataset.detail}`));
+        assert.strictEqual(opened(page).length, 1);
+    });
+
+    test('past thirty open, opening one more closes the one opened first', () => {
+        const list = strip(31);
+        const page = livePage(renderFragments(view()), [list]);
+        for (const twist of list.twists()) {
+            page.click(twist);
+        }
+        const open = opened(page).at(-1) ?? [];
+        assert.deepStrictEqual([open.length, open[0], open.at(-1)], [30, list.twists()[1].dataset.detail, list.twists()[30].dataset.detail]);
+        assert.strictEqual(list.twists()[0].attributes['aria-expanded'], 'false');
+    });
+
+    test("Collapse All shows while two of its list's rows are open, closes them, and leaves focus on its first row in view", () => {
+        const list = strip();
+        const page = livePage(renderFragments(view()), [list]);
+        const [zero, one] = list.twists();
+        page.click(zero);
+        assert.strictEqual(page.collapseOf('sessions').hidden, true);
+        page.click(one);
+        assert.strictEqual(page.collapseOf('sessions').hidden, false);
+        page.click({ dataset: { collapse: 'sessions' } });
+        assert.deepStrictEqual([opened(page).at(-1), list.shown().some(r => r.startsWith('band-')), page.collapseOf('sessions').hidden], [[], false, true]);
+        assert.strictEqual(list.focusedOn.at(-1), 'twist s00');
+    });
+
+    test("Collapse All closes its list's rows that the range or a filter hides now too, and no other list's", () => {
+        const list = strip();
+        const hidden = detailId('s', 'claude-code\u0000gone');
+        const project = detailId('p', 'root:/work');
+        const page = livePage(renderFragments(view()), [list], [], {}, undefined, { opened: [hidden, project] });
+        const [zero, one] = list.twists();
+        page.click(zero);
+        page.click(one);
+        page.click({ dataset: { collapse: 'sessions' } });
+        assert.deepStrictEqual(opened(page).at(-1), [project]);
+    });
+
+    test('Escape in a band closes it, back on its row; elsewhere it is left to VS Code', () => {
+        const list = strip();
+        const page = livePage(renderFragments(view()), [list]);
+        const zero = list.twists()[0];
+        page.click(zero);
+        const band = page.document.getElementById(`band-${zero.dataset.detail}`) as FakeBand;
+        page.document.activeElement = { closest: (selector: string) => (selector === 'tr.detail' ? band : null) };
+        assert.strictEqual(page.press('Escape'), true);
+        assert.deepStrictEqual([opened(page).at(-1), list.focusedOn.at(-1)], [[], 'twist s00']);
+        page.document.activeElement = { closest: () => null };
+        assert.strictEqual(page.press('Escape'), false);
+        assert.strictEqual(page.press('Enter'), false);
+    });
+
+    test("an update puts each open row's band back before the page is laid out; one it has no details for keeps what it had", () => {
+        const first = strip();
+        const zero = first.twists()[0].dataset.detail;
+        const page = livePage({ ...renderFragments(view()), details: { [zero]: '<div class="band">before</div>' } }, [first]);
+        page.click(first.twists()[0]);
+        // The body written anew, its rows new ones: the band goes back under its row, as it was.
+        const next = strip();
+        page.update({ ...renderFragments(view({ zone: 'UTC' })), details: {} }, [next]);
+        const band = page.document.getElementById(`band-${zero}`) as FakeBand;
+        assert.deepStrictEqual([bandAfter(next, 's00'), band.cells[0].innerHTML, next.twists()[0].attributes['aria-expanded']], [`band-${zero}`, '<div class="band">before</div>', 'true']);
+        // Details changed: written; the same again: left as they are.
+        page.update({ ...renderFragments(view({ zone: 'Asia/Tokyo' })), details: { [zero]: '<div class="band">after</div>' } }, [next]);
+        const writes = band.writes;
+        page.update({ ...renderFragments(view({ zone: 'Asia/Tokyo' })), details: { [zero]: '<div class="band">after</div>' } }, [next]);
+        assert.deepStrictEqual([band.cells[0].innerHTML, band.writes], ['<div class="band">after</div>', writes]);
+    });
+
+    test("a band's Copy sends what it copies and says so in place and aloud; Show Only sends the account filter's own numbered choice", () => {
+        const page = livePage(renderFragments(view()), [strip()]);
+        const copy = { dataset: { band: 'ds000000000001', detailAction: 'copy-session', copy: 'session-1' }, textContent: 'Copy', getAttribute: (name: string) => (name === 'aria-label' ? 'Copy session ID' : null) };
+        page.click(copy);
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.posted.at(-1))), { type: 'copyValue', text: 'session-1' });
+        assert.deepStrictEqual([copy.textContent, page.live.textContent], ['Copied', 'session ID copied']);
+        page.elapse();
+        assert.strictEqual(copy.textContent, 'Copy');
+        page.click({ dataset: { band: 'da000000000001', detailAction: 'show-only', key: 'none' } });
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(page.posted.at(-1))), { type: 'setAccount', account: 'none', choice: 1 });
+    });
+
+    test('a page brought back opens the rows it had open, reads no id it could not have kept, and tells the host which', () => {
+        const list = strip();
+        const zero = list.twists()[0].dataset.detail;
+        const page = livePage({ ...renderFragments(view()), details: { [zero]: '<div class="band">kept</div>' } }, [list], [], {}, undefined, {
+            opened: [zero, 'not-an-id', zero, 'ds<script>', 42],
+        });
+        assert.deepStrictEqual(bandAfter(list, 's00'), `band-${zero}`);
+        const ready = page.posted.find(m => m.type === 'ready') as unknown as { open: string[] };
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(ready.open)), [zero]);
+    });
+});
+
 suite('usage panel messages', () => {
     test('only the expected messages, with checked fields, are taken', () => {
-        assert.deepStrictEqual(parsePanelMessage({ type: 'ready', zone: 'Europe/Rome' }), { type: 'ready', zone: 'Europe/Rome' });
+        assert.deepStrictEqual(parsePanelMessage({ type: 'ready', zone: 'Europe/Rome' }), { type: 'ready', zone: 'Europe/Rome', open: [] });
+        // The rows a page has open: what `detailId` makes, at most thirty, each once; a page with any other opens none, and keeps its zone.
+        const id = detailId('s', 'claude-code\u0000x');
+        assert.deepStrictEqual(parsePanelMessage({ type: 'ready', zone: 'UTC', open: [id, id] }), { type: 'ready', zone: 'UTC', open: [id] });
+        assert.deepStrictEqual(parsePanelMessage({ type: 'ready', zone: 'UTC', open: ['ds<script>'] }), { type: 'ready', zone: 'UTC', open: [] });
+        assert.deepStrictEqual(parsePanelMessage({ type: 'details', open: [id] }), { type: 'details', open: [id] });
+        const thirty = Array.from({ length: 30 }, (_, i) => `ds${String(i).padStart(12, '0')}`);
+        assert.deepStrictEqual(parsePanelMessage({ type: 'details', open: thirty }), { type: 'details', open: thirty });
+        for (const bad of [[...thirty, 'ds999999999999'], ['DS000000000000'], ['ds00000000000g'], 'ds000000000000', [42]]) {
+            assert.strictEqual(parsePanelMessage({ type: 'details', open: bad }), undefined, JSON.stringify(bad).slice(0, 40));
+        }
+        // What a band copies: one line, a path at the longest.
+        assert.deepStrictEqual(parsePanelMessage({ type: 'copyValue', text: '/repo/a b' }), { type: 'copyValue', text: '/repo/a b' });
+        for (const bad of ['', 'a\nb', 'a\u0085b', 'x'.repeat(4_097), 42]) {
+            assert.strictEqual(parsePanelMessage({ type: 'copyValue', text: bad }), undefined, JSON.stringify(bad).slice(0, 40));
+        }
         assert.deepStrictEqual(parsePanelMessage({ type: 'setRange', range: '30d' }), { type: 'setRange', range: '30d' });
         assert.deepStrictEqual(parsePanelMessage({ type: 'setScope', scope: 'workspace' }), { type: 'setScope', scope: 'workspace' });
         assert.deepStrictEqual(parsePanelMessage({ type: 'clear', extra: 1 }), { type: 'clear' });
@@ -1854,9 +2484,14 @@ suite('usage page, with two agents', () => {
             { ...report().sessions[0], compactions: [compaction('claude-code', 'c1', true)] },
             { ...codexSession, compactions: [compaction('codex', 'x1', false), compaction('codex', 'x2', false), compaction('codex', 'x3', false)] },
         ];
-        const body = renderFragments(view({ report: both({ sessions }) })).body;
-        assert.ok(body.includes('<span title="160,000 → 12,000">1</span>'), body.slice(body.indexOf('Compactions'), body.indexOf('Compactions') + 200));
-        assert.ok(!body.includes('? → ?') && /<td[^>]*>3<\/td>/.test(body));
+        const v = view({ report: both({ sessions }) });
+        const body = renderFragments(v).body;
+        assert.ok(/<td class="num">1<\/td>/.test(body) && /<td class="num">3<\/td>/.test(body), body);
+        // Their sizes in the session's details, where its records give them.
+        assert.ok(bandOf(v, 's', `claude-code\u0000${sessions[0].sessionId}`).includes('<span class="reason">160,000 → 12,000</span>'));
+        const codex = bandOf(v, 's', `codex\u0000${codexSession.sessionId}`);
+        assert.strictEqual((codex.match(/no size recorded/g) ?? []).length, 3, codex);
+        assert.ok(!codex.includes('? → ?'));
     });
 
     test('a model no record named is an empty cell in the CSV, with a note', () => {
@@ -1882,7 +2517,8 @@ suite('usage page, with two agents', () => {
         });
         assert.ok(fragments.controls.includes('data-agent-filter="codex" aria-pressed="false"') && fragments.controls.includes('data-agent-filter="all" aria-pressed="true"'));
         assert.ok(fragments.body.includes('<h2>By agent</h2>'));
-        assert.ok(fragments.body.includes('data-sort-key="agent"') && fragments.body.includes('Codex session codex-thread'));
+        assert.ok(fragments.body.includes('data-sort-key="agent"'));
+        assert.ok(bandOf(view({ report: both(), agentsOn: { 'claude-code': true, codex: true } }), 's', 'codex\u0000codex-thread').includes('Codex · <span class="id">codex-thread</span>'));
         assert.ok(fragments.body.includes('Codex: weekly limit') && fragments.body.includes('Claude Code: five hour limit'));
         assert.deepStrictEqual(fragments.csv.rows.map(r => r[0]), ['codex']);
         assert.deepStrictEqual(fragments.copy.rows.map(r => [r[0], r.at(-1)]), [
@@ -1951,8 +2587,8 @@ suite('usage page, with two agents', () => {
         });
         const accounts = {
             accounts: [
-                { key: codexKey, provider: 'codex' as const, owner: codexOwner, sessions: 1, totals: totals(700), models: [], projects: [] },
-                { key, provider: 'claude-code' as const, owner, sessions: 1, totals: totals(300), models: [], projects: [] },
+                { key: codexKey, provider: 'codex' as const, owner: codexOwner, sessions: 1, totals: totals(700), models: [], projects: [], projectTotals: [] },
+                { key, provider: 'claude-code' as const, owner, sessions: 1, totals: totals(300), models: [], projects: [], projectTotals: [] },
             ],
             accountsSeen: [seen(key, owner, null, 1), seen('none', null, null, null), seen(codexKey, codexOwner, 'prolite', 1), seen('codex:none', null, null, null)],
         };
@@ -1960,11 +2596,15 @@ suite('usage page, with two agents', () => {
         const page = fragments.body;
         // 300 and 700 of every agent's 1,000, and whose each is.
         assert.ok(page.includes('>30.0%<') && page.includes('>70.0%<') && !page.includes('Shares are of'), page);
-        assert.ok(page.includes('data-sort-key="agent"') && page.includes('data-k-agent="Codex"'));
+        const accountsTable = page.slice(page.indexOf('id="accounts"'), page.indexOf('data-anchor="projects"'));
+        assert.ok(accountsTable.includes('data-sort-key="agent"') && accountsTable.includes('data-k-agent="Codex"'), accountsTable);
         // Codex's, by its number and its plan as Codex names it; named in its own setting by its user's id; its ids and plan on hover.
-        assert.ok(page.includes('>Account 1 (Pro 100)</span>'), page);
+        assert.ok(page.includes('>Account 1 (Pro 100)</button>'), page);
         assert.ok(page.includes(`data-action="nameAccount" data-agent="codex" data-account="${codexOwner.accountUuid}" data-key="${codexKey}"`), page);
-        assert.ok(page.includes(`ChatGPT user ${codexOwner.accountUuid}\nWorkspace ${codexOwner.organizationUuid}\nPlan Pro 100, as Codex reported it as its newest thread began`), page);
+        const codexBand = bandOf(view({ report: both({ ...accounts, totals: totals(1_000) }), agentsOn: { 'claude-code': true, codex: true } }), 'a', codexKey);
+        assert.ok(codexBand.includes(`<dt>ChatGPT user</dt><dd><span class="id">${codexOwner.accountUuid}</span>`), codexBand);
+        assert.ok(codexBand.includes(`<dt>Workspace</dt><dd><span class="id">${codexOwner.organizationUuid}</span>`), codexBand);
+        assert.ok(codexBand.includes('<dt>Plan</dt><dd>Pro 100, as Codex reported it as its newest thread began</dd>'), codexBand);
         assert.ok(page.includes('<div class="account-hint">Pro 100 · '), page);
         assert.ok(page.includes('A Claude Code account is') && page.includes('A Codex account is the ChatGPT user and workspace a thread was created with'));
         // Each agent's under its name; a label the other's reads alike says whose, as the closed select shows one option alone.

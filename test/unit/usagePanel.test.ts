@@ -7,7 +7,7 @@ import { logoIcon } from '../../src/logo';
 import { emptyTotals, localMinute } from '../../src/usage/aggregate';
 import type { ImportSummary } from '../../src/usage/importer';
 import { UsagePanel, exportName, openUsageSettings } from '../../src/usage/panel';
-import type { PanelFragments } from '../../src/usage/render';
+import { detailId, type PanelFragments } from '../../src/usage/render';
 import { buildReport, type RangeKey, type UsageReport } from '../../src/usage/report';
 import type { Reading, UsageService } from '../../src/usage/usageService';
 
@@ -27,6 +27,8 @@ function fakePanel() {
     const messages = new vscode.EventEmitter<unknown>();
     const pages: string[] = [];
     const posted: PanelFragments[] = [];
+    /** Every message posted, as posted: updates, and the details of rows opened. */
+    const raw: { type: string; details?: Record<string, string> }[] = [];
     /** The number of the page's last account choice each post carried back. */
     const choices: (number | undefined)[] = [];
     let gone = false;
@@ -39,9 +41,12 @@ function fakePanel() {
             set html(value: string) {
                 pages.push(value);
             },
-            postMessage: (message: { type: string; fragments: PanelFragments; choice?: number }) => {
-                posted.push(message.fragments);
-                choices.push(message.choice);
+            postMessage: (message: { type: string; fragments: PanelFragments; choice?: number; details?: Record<string, string> }) => {
+                raw.push(message);
+                if (message.type === 'data') {
+                    posted.push(message.fragments);
+                    choices.push(message.choice);
+                }
                 return Promise.resolve(true);
             },
             onDidReceiveMessage: messages.event,
@@ -60,7 +65,7 @@ function fakePanel() {
         panel.visible = visible;
         viewState.fire({ webviewPanel: panel as unknown as vscode.WebviewPanel });
     };
-    return { panel, pages, posted, choices, setVisible, send: (message: unknown) => messages.fire(message), disposed: () => gone };
+    return { panel, pages, posted, raw, choices, setVisible, send: (message: unknown) => messages.fire(message), disposed: () => gone };
 }
 
 /** The service as the panel uses it; `counts` records each use. */
@@ -236,7 +241,9 @@ suite('usage panel', () => {
             project: { kind: 'root' as const, path: '/repo' },
             label: 'repo',
             accounts: ['none'],
+            accountsSince: [9e15],
             moreAccounts: 0,
+            projectKey: 'root:/repo',
             firstTs: 9e15,
             lastTs: 9e15,
             activeMs: 0,
@@ -582,6 +589,52 @@ suite('usage panel', () => {
         } finally {
             window.showSaveDialog = original;
         }
+    });
+
+    test("a row opened is rendered at once from the view last shown, asking the service for nothing; the next update and a page brought back carry it", async () => {
+        const { service, fake, changed } = fakeService();
+        const row = {
+            provider: 'claude-code' as const,
+            sessionId: 'session-9',
+            project: { kind: 'root' as const, path: '/repo' },
+            label: 'repo',
+            accounts: [],
+            accountsSince: [],
+            moreAccounts: 0,
+            projectKey: 'root:/repo',
+            firstTs: Date.UTC(2026, 9, 10, 11),
+            lastTs: Date.UTC(2026, 9, 10, 11),
+            activeMs: 0,
+            totals: emptyTotals(),
+            models: [],
+            compactions: [],
+        };
+        fake.report = quietReport({ sessions: [row] });
+        let reports = 0;
+        const watched = { ...service, report: (...args: Parameters<UsageService['report']>) => (reports++, service.report(...args)) } as unknown as UsageService;
+        UsagePanel.show(context, watched, log);
+        await until(() => page.posted.length > 0);
+        await settle();
+        const asked = reports;
+        const id = detailId('s', 'claude-code\u0000session-9');
+        page.send({ type: 'details', open: [id] });
+        await until(() => page.raw.some(m => m.type === 'details'));
+        const answer = page.raw.find(m => m.type === 'details');
+        assert.deepStrictEqual(Object.keys(answer?.details ?? {}), [id]);
+        assert.ok(answer?.details?.[id]?.includes('<span class="id">session-9</span>'));
+        assert.strictEqual(reports, asked, 'the service was asked again');
+        // Hidden at once, before any update: the page it comes back from has it.
+        page.setVisible(false);
+        // Embedded in its script, as data: its markup escaped for it.
+        assert.ok(page.pages.at(-1)?.includes(`${JSON.stringify(id)}:`) && page.pages.at(-1)?.includes('session-9\\u003c/span'), 'the hidden page has no details of the row open');
+        // Shown again, the next update carries it.
+        page.setVisible(true);
+        changed();
+        await until(() => page.posted.at(-1)?.details[id] !== undefined);
+        // Closed: none.
+        page.send({ type: 'details', open: [] });
+        await until(() => page.raw.filter(m => m.type === 'details').length === 2);
+        assert.deepStrictEqual(page.raw.filter(m => m.type === 'details').at(-1)?.details, {});
     });
 
     test('each action the page can ask for does what it says, and nothing else', async () => {

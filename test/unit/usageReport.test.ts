@@ -1696,6 +1696,58 @@ suite('usage report', () => {
         );
     });
 
+    test("each row carries what its details show: a session its project's key and when each account began, a project its agents and its largest accounts, an account its projects with their tokens", () => {
+        const t = (minute: number) => Date.UTC(2026, 9, 10, 11, minute);
+        const owner = (n: number) => ({ accountUuid: `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`, organizationUuid: null });
+        const key = (n: number) => `${owner(n).accountUuid}/`;
+        const sum = (provider: 'claude-code' | 'codex', sessionId: string, minute: number, input: number, who: SessionOwner | null, projectKey = 'root:/repo') => ({
+            bucket: Math.floor(t(minute) / BUCKET_MS), provider, sessionId, model: 'm', variant: null, kind: 'main' as const, effort: null, speed: null,
+            inferenceGeo: null, promptSize: null, owner: who, requests: 1, completeRequests: 1, firstTs: t(minute), lastTs: t(minute), input,
+            cacheCreation: 0, cacheRead: 0, output: 0, cacheWrite5m: 0, cacheWrite1h: 0, thinking: 0, webSearchRequests: 0, webFetchRequests: 0,
+            projectKey,
+        });
+        const session = (provider: 'claude-code' | 'codex', sessionId: string, path = '/repo') => ({
+            provider, sessionId, project: { kind: 'root' as const, path }, projectKey: `root:${path}`, inWorkspace: true,
+            firstTs: t(1), lastTs: t(30), owners: [], unownedHitTs: null, limitSpans: [], uses: [],
+        });
+        // Claude Code's x under accounts 1 to 7, the later ones larger; Codex's y in no account; z elsewhere, under account 1.
+        const sums = [
+            ...Array.from({ length: 7 }, (_, i) => sum('claude-code', 'x', 1 + i, 10 * (i + 1), owner(i + 1))),
+            sum('codex', 'y', 9, 500, null),
+            ...Array.from({ length: 12 }, (_, i) => sum('claude-code', `p${i}`, 10, 1 + i, owner(1))),
+        ];
+        const input = {
+            sums,
+            sessions: [session('claude-code', 'x'), session('codex', 'y'), ...Array.from({ length: 12 }, (_, i) => session('claude-code', `p${i}`, `/other-${String(i).padStart(2, '0')}`))],
+            compactions: [],
+            limitHits: [],
+            coverage: { start: t(1), newest: t(30), requests: 20, ahead: 0, files: 3, oversizeLines: 0, malformedLines: 0 },
+        };
+        const report = buildReport(input, { range: 'today', zone: 'UTC', now: FIXTURE_NOW, scope: 'all' });
+        const x = report.sessions.find(s => s.sessionId === 'x');
+        // A session's accounts, three of them named, each with when it began.
+        assert.deepStrictEqual([x?.projectKey, x?.accounts, x?.accountsSince, x?.moreAccounts], ['root:/repo', [key(1), key(2), key(3)], [t(1), t(2), t(3)], 4]);
+        // A project's agents, the most first, and its five largest accounts, the rest counted.
+        const repo = report.projects.find(p => p.projectKey === 'root:/repo');
+        assert.deepStrictEqual(repo?.agents, [
+            { provider: 'codex', processed: 500 },
+            { provider: 'claude-code', processed: 280 },
+        ]);
+        assert.deepStrictEqual([repo?.accounts.map(a => [a.key, a.processed]), repo?.moreAccounts], [
+            [
+                ['codex:none', 500],
+                [key(7), 70],
+                [key(6), 60],
+                [key(5), 50],
+                [key(4), 40],
+            ],
+            3,
+        ]);
+        // An account's projects: three to tell it by, ten with their tokens.
+        const one = report.accounts.find(a => a.key === key(1));
+        assert.deepStrictEqual([one?.projects.length, one?.projectTotals.length, one?.projectTotals[0]], [3, 10, { label: 'other-11', processed: 12 }]);
+    });
+
     test("a Codex user's two workspaces are one account's two, by its user, as a Claude account's organizations are", () => {
         const t = (minute: number) => Date.UTC(2026, 9, 10, 11, minute);
         const one = { accountUuid: 'user-a', organizationUuid: 'w1' };

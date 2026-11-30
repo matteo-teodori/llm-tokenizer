@@ -178,9 +178,10 @@ one, and for every account or one:
 - a column per day, in your time zone;
 - models, the main conversation against subagents and workflows, and effort;
 - the accounts the requests were made with, Claude's and ChatGPT's,
-  projects and sessions, sortable, each session with its active time, and
-  the usage limits you reached, newest first; a long list shows ten rows a
-  page, and a swipe or the ‹ › beside its heading turns the page;
+  projects and sessions, sortable, a row's details a click away, with each
+  session's active time, and the usage limits you reached, newest first; a
+  long list shows ten rows a page, and a swipe or the ‹ › beside its heading
+  turns the page;
 - once the history holds two agents' sessions, a filter beside the range,
   and, with every agent's, a By agent section with each one's share, the
   Sessions table and each usage limit saying whose it is;

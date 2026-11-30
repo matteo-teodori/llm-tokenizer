@@ -33,7 +33,7 @@ import {
     showable,
 } from './accounts';
 import { isTimeZone, localMinute } from './aggregate';
-import { AGENT_LABELS, renderFragments, renderUsagePage, type PanelFragments, type PanelView } from './render';
+import { AGENT_LABELS, DETAIL_ID, MAX_OPEN_DETAILS, copyable, renderDetails, renderFragments, renderUsagePage, type PanelFragments, type PanelView } from './render';
 import { AGENT_ORDER, RANGE_KEYS, type AccountSeen, type RangeKey, type UsageReport } from './report';
 import { codexSourceLabel, sourceLabel, tildePath } from './roots';
 import { CONFIG_SECTION } from './settings';
@@ -129,7 +129,12 @@ function accountFits(agent: UsageProvider | 'all', account: string): boolean {
 
 /** What the page may ask for. */
 export type PanelMessage =
-    | { type: 'ready'; zone: string }
+    /** `open`: the rows whose details the page has open, by id, as it kept them while hidden. */
+    | { type: 'ready'; zone: string; open: string[] }
+    /** The rows whose details are open now, after the reader opened or closed one. */
+    | { type: 'details'; open: string[] }
+    /** An id or a path a row's details show, to the clipboard. */
+    | { type: 'copyValue'; text: string }
     | { type: 'refresh' }
     | { type: 'setRange'; range: RangeKey }
     | { type: 'setScope'; scope: 'all' | 'workspace' }
@@ -211,6 +216,14 @@ function exportChoice(raw: unknown): ExportChoice | undefined {
         : undefined;
 }
 
+/** Open rows' ids, checked: at most MAX_OPEN_DETAILS, each one `detailId` could have made, each once; undefined for anything else. */
+function openIds(value: unknown): string[] | undefined {
+    if (!Array.isArray(value) || value.length > MAX_OPEN_DETAILS || !value.every(id => typeof id === 'string' && DETAIL_ID.test(id))) {
+        return undefined;
+    }
+    return [...new Set(value as string[])];
+}
+
 /** The message, checked field by field, or undefined for anything else. */
 export function parsePanelMessage(raw: unknown): PanelMessage | undefined {
     if (typeof raw !== 'object' || raw === null) {
@@ -219,7 +232,15 @@ export function parsePanelMessage(raw: unknown): PanelMessage | undefined {
     const m = raw as Record<string, unknown>;
     switch (m.type) {
         case 'ready':
-            return typeof m.zone === 'string' && m.zone.length <= 100 && isTimeZone(m.zone) ? { type: 'ready', zone: m.zone } : undefined;
+            // Open rows it cannot read are none: the page still gets its data.
+            return typeof m.zone === 'string' && m.zone.length <= 100 && isTimeZone(m.zone) ? { type: 'ready', zone: m.zone, open: openIds(m.open ?? []) ?? [] } : undefined;
+        case 'details': {
+            const open = openIds(m.open);
+            return open ? { type: 'details', open } : undefined;
+        }
+        case 'copyValue':
+            // An id or a path as a band shows it, which the page offers to copy only where it may.
+            return typeof m.text === 'string' && copyable(m.text) ? { type: 'copyValue', text: m.text } : undefined;
         case 'setRange':
             return RANGE_KEYS.includes(m.range as RangeKey) ? { type: 'setRange', range: m.range as RangeKey } : undefined;
         case 'setScope':
@@ -280,6 +301,10 @@ export class UsagePanel implements vscode.Disposable {
     private lastFragments: PanelFragments | undefined;
     /** The report last shown: what Name… says an account is called now. */
     private lastReport: UsageReport | undefined;
+    /** The view last rendered, which a row opened is rendered from at once. */
+    private lastView: PanelView | undefined;
+    /** The rows whose details the page has open, by id: the page's, which it says. */
+    private open: readonly string[] = [];
     /** The page's number for the last account it chose, which each update carries back (see the page's `updateSelect`). */
     private choice = 0;
     private refreshedAt: number | undefined;
@@ -386,6 +411,7 @@ export class UsagePanel implements vscode.Disposable {
         switch (message.type) {
             case 'ready':
                 this.state.zone = message.zone;
+                this.open = message.open;
                 // A page counts its choices from its start.
                 this.choice = 0;
                 await this.saveState();
@@ -433,6 +459,13 @@ export class UsagePanel implements vscode.Disposable {
             case 'copy':
                 await vscode.env.clipboard.writeText(message.text);
                 void vscode.window.showInformationMessage('LLM Tokenizer: sessions copied to the clipboard.');
+                return;
+            case 'copyValue':
+                // The page says Copied itself, in place: no message over it.
+                await vscode.env.clipboard.writeText(message.text);
+                return;
+            case 'details':
+                this.showDetails(message.open);
                 return;
             case 'export':
                 // Named for what the page showed as it made the text, which a
@@ -577,7 +610,9 @@ export class UsagePanel implements vscode.Disposable {
                 // The page's last choice the view is made from: taken with
                 // the state, before the report is waited for.
                 const choice = this.choice;
-                const fragments = renderFragments(await this.view());
+                const view = await this.view();
+                this.lastView = view;
+                const fragments = renderFragments(view);
                 this.lastFragments = fragments;
                 const serialised = JSON.stringify([fragments, choice]);
                 if (force || serialised !== this.lastPosted) {
@@ -595,6 +630,25 @@ export class UsagePanel implements vscode.Disposable {
                 this.log.warn(`Agent usage panel: could not update (${error instanceof Error ? error.name : 'Error'})`);
             });
         return this.updating;
+    }
+
+    /**
+     * The rows opened or closed: their details rendered at once from the
+     * view last shown, asking the service for nothing, and posted outside
+     * the updates; and kept with the fragments, so that a page brought back
+     * from hidden has them.
+     */
+    private showDetails(open: readonly string[]): void {
+        this.open = open;
+        const view = this.lastView;
+        if (!view?.report) {
+            return;
+        }
+        const details = renderDetails({ ...view, open }, open);
+        if (this.lastFragments) {
+            this.lastFragments = { ...this.lastFragments, details };
+        }
+        void this.panel.webview.postMessage({ type: 'details', details });
     }
 
     private fragmentsWithoutData(): PanelFragments {
@@ -687,6 +741,7 @@ export class UsagePanel implements vscode.Disposable {
             formatTime: ms => localMinute(ms, zone),
             // A dash stays a dash.
             formatDate: ms => localMinute(ms, zone).slice(0, 10),
+            open: this.open,
         };
     }
 }
