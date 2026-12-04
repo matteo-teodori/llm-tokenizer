@@ -2514,12 +2514,14 @@ suite('usage page, the details a row opens to', () => {
     test("each row's button opens its details: a session's start, a project's name, an account's label; a screen reader hears which session", () => {
         const fragments = renderFragments(view({ report: report(), account: 'all' }));
         const id = sessionId('claude-code', HOSTILE);
+        // Named whole, its start first as the reader sees it: a hidden part of its text would put a space before its comma.
         assert.ok(
             fragments.body.includes(
-                `<th scope="row" class="opener" data-wraps="30"><button type="button" class="twist" data-detail="${id}" aria-expanded="false"><span class="unbroken">2026-10-09</span> <span class="unbroken">10:00</span><span class="sr-only">, ${HOSTILE_ESCAPED}</span></button></th>`,
+                `<th scope="row" class="opener" data-wraps="30"><button type="button" class="twist" data-detail="${id}" aria-label="2026-10-09 10:00, ${HOSTILE_ESCAPED}" aria-expanded="false"><span class="unbroken">2026-10-09</span> <span class="unbroken">10:00</span></button></th>`,
             ),
             fragments.body,
         );
+        assert.ok(!fragments.body.includes('sr-only'), 'a hidden part of a name');
         assert.ok(fragments.body.includes(`<th scope="row" class="opener label"><button type="button" class="twist" data-detail="${detailId('p', `root:/repo/${HOSTILE}`)}" aria-expanded="false">`));
         // Each list that opens has its Collapse All, hidden until two rows are open.
         assert.ok(fragments.body.includes('<button type="button" class="collapse-all" data-collapse="sessions" hidden>Collapse All</button>'));

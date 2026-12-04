@@ -739,8 +739,12 @@ interface Column {
 interface TableRow {
     keys: Record<string, string | number>;
     cells: string[];
-    /** Its details' id (see `detailId`), and what tells its button apart to a screen reader where its text alone does not. */
-    detail?: { id: string; context?: string };
+    /**
+     * Its details' id (see `detailId`), and its button's name where its text
+     * alone does not tell it apart to a screen reader: that text first, as
+     * the reader sees it, then what does.
+     */
+    detail?: { id: string; name?: string };
 }
 
 /** A list's columns, and how narrow its label column gets, in em, before a column gives way. */
@@ -885,8 +889,9 @@ function table(id: string, title: string, layout: ListLayout, rows: TableRow[], 
             if (column.opener === 'inside') {
                 return `<td class="opener${label}"${fit(column)}>${html}</td>`;
             }
-            const context = r.detail.context ? `<span class="sr-only">, ${escapeHtml(r.detail.context)}</span>` : '';
-            return `<th scope="row" class="opener${label}"${fit(column)}><button type="button" class="twist" data-detail="${r.detail.id}" aria-expanded="false">${html}${context}</button></th>`;
+            // Named whole, not by a hidden part: a screen reader's name puts a space before one, and a braille display shows it.
+            const name = r.detail.name !== undefined ? ` aria-label="${escapeHtml(r.detail.name)}"` : '';
+            return `<th scope="row" class="opener${label}"${fit(column)}><button type="button" class="twist" data-detail="${r.detail.id}"${name} aria-expanded="false">${html}</button></th>`;
         }
         return `<td${column?.numeric ? ' class="num"' : label ? ' class="label"' : ''}${fit(column)}>${html}</td>`;
     };
@@ -1110,7 +1115,7 @@ function sessions(report: UsageReport, view: PanelView): string {
             report.sessions.map(s => {
                 return {
                     // Its button reads its start; which project it is, to a screen reader tabbing through the list.
-                    detail: { id: sessionDetail(s), context: s.label },
+                    detail: { id: sessionDetail(s), name: `${s.firstTs !== null ? view.formatTime(s.firstTs) : '—'}, ${s.label}` },
                     keys: {
                         started: s.firstTs ?? 0,
                         ...(agents ? { agent: AGENT_LABELS[s.provider] } : {}),
