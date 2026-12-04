@@ -42,10 +42,11 @@ const GLYPH =
 /**
  * The (i) for the term `label`, named "About <label>" and described by its
  * key's tip. Every (i) of one key points at that one tip, so a header
- * repeated on every page of a list repeats no id.
+ * repeated on every page of a list repeats no id. `band`, the details it
+ * sits in, finds it again there once an update has written them anew.
  */
-export function infoButton(key: InfoKey, label: string): string {
-    return `<button type="button" class="info" data-info="${key}" aria-label="About ${escapeHtml(label)}" aria-describedby="tip-${key}">${GLYPH}</button>`;
+export function infoButton(key: InfoKey, label: string, band?: string): string {
+    return `<button type="button" class="info" data-info="${key}"${band !== undefined ? ` data-band="${escapeHtml(band)}"` : ''} aria-label="About ${escapeHtml(label)}" aria-describedby="tip-${key}">${GLYPH}</button>`;
 }
 
 /**
@@ -341,9 +342,15 @@ export const INFO_TIP_SCRIPT = `
 
         function place() {
             if (!open) { return; }
+            // An (i) the page no longer draws, as one in a column a narrowed panel gave up, takes its tip with it.
+            if (open.invoker.getClientRects().length === 0) {
+                hide();
+                return;
+            }
             const tip = open.tip;
             const body = tip.firstElementChild;
-            const view = { width: document.documentElement.clientWidth, height: window.innerHeight };
+            // The page's own width: where the window keeps a scrollbar's room with no bar in it, the browser counts that room as the page's.
+            const view = { width: Math.min(document.documentElement.clientWidth, Math.floor(document.documentElement.getBoundingClientRect().width)), height: window.innerHeight };
             tip.style.setProperty('--tip-widest', Math.max(0, Math.min(WIDEST, view.width - 2 * EDGE)) + 'px');
             // Measured whole, a cut tip's text goes back to its top: the reader's place in it, kept.
             const read = body.scrollTop;

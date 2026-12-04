@@ -100,6 +100,8 @@ class FakeElement {
     childNodes: Child[] = [];
     parentNode: FakeElement | null = null;
     rect: Rect = { left: 0, right: 0, top: 0, bottom: 0 };
+    /** Whether the page draws it: false as display: none makes it, a column given way. */
+    drawn = true;
     offsetWidth = 0;
     clientWidth = 0;
     /** Its text's scroll, as a reader leaves it. */
@@ -266,8 +268,13 @@ class FakeElement {
         return this.querySelectorAll(selector)[0] ?? null;
     }
 
-    getBoundingClientRect(): Rect {
-        return { ...this.rect };
+    getBoundingClientRect(): Rect & { width: number } {
+        return { ...this.rect, width: this.rect.right - this.rect.left };
+    }
+
+    /** Its boxes: one while the page draws it, none once it does not (display: none) or is not in the page. */
+    getClientRects(): Rect[] {
+        return this.drawn && this.isConnected ? [{ ...this.rect }] : [];
     }
 
     showPopover(): void {
@@ -334,6 +341,7 @@ class FakeDocument {
     constructor() {
         this.documentElement = new FakeElement(this, 'html');
         this.documentElement.clientWidth = 960;
+        this.documentElement.rect = { left: 0, right: 960, top: 0, bottom: 0 };
         this.body = new FakeElement(this, 'body');
         this.documentElement.append(this.body);
         this.activeElement = this.body;
@@ -1749,6 +1757,17 @@ suite('info tips: placed on the page', () => {
         assert.strictEqual(t.tipA.style.properties.get('--tip-widest'), '284px');
     });
 
+    test('within the page’s own width where the window keeps a scrollbar’s room with no bar in it, which the browser counts as the page’s', () => {
+        const t = page();
+        // A 330 px window keeping 15 px for a bar a page shorter than it does not draw.
+        t.doc.documentElement.clientWidth = 330;
+        t.doc.documentElement.rect = { left: 0, right: 315, top: 0, bottom: 0 };
+        t.a.rect = { left: 290, right: 310, top: 160, bottom: 180 };
+        t.tips.press(t.a, { detail: 1 });
+        // No wider than the page less 8 px a side, and 8 px from its edge, not the window's: no part of it under the room kept, the page not scrolled sideways.
+        assert.deepStrictEqual([t.tipA.style.properties.get('--tip-widest'), t.tipA.style.left], ['299px', '8px']);
+    });
+
     test('cut to the room left, its text scrolling within its border, and whole again once there is room', () => {
         const t = page();
         t.win.innerHeight = 320;
@@ -1795,6 +1814,21 @@ suite('info tips: placed on the page', () => {
         // Chromium keeps a closed popover's scroll: the tip would open on its 87th pixel.
         t.tips.press(t.a, { detail: 1 });
         assert.strictEqual(body.scrollTop, 0);
+    });
+
+    test('a tip whose (i) the page stops drawing, as a column a narrowed panel gives up, closes as it is placed again, and none moves to the corner', () => {
+        const t = page();
+        t.tips.press(t.a, { detail: 1 });
+        assert.ok(t.tipA.popoverOpen);
+        t.a.drawn = false;
+        t.win.fire('resize');
+        t.clock.frame();
+        assert.ok(!t.tipA.popoverOpen, 'still open, at an (i) that is not drawn');
+        assert.ok(!t.a.classList.contains('is-open') && !t.a.classList.contains('is-pinned'), 'its (i) still marked open');
+        // Drawn again, it opens as before.
+        t.a.drawn = true;
+        t.tips.press(t.a, { detail: 1 });
+        assert.ok(t.tipA.popoverOpen);
     });
 
     test('placed again once a frame while the panel is resized, and only while a tip is open', () => {

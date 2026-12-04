@@ -265,7 +265,8 @@ function banner(view: PanelView): string {
         lines.push('The history could not be read or updated just now; what is shown may be out of date. <button type="button" data-action="showLog">Show Log</button>');
     }
     if (view.historyDisabled) {
-        lines.push('CLAUDE_CODE_SKIP_PROMPT_HISTORY is set, so Claude Code keeps no transcripts, and nothing new can be read.');
+        // Free to wrap after its underscores, which no browser wraps at by itself.
+        lines.push('CLAUDE_<wbr>CODE_<wbr>SKIP_<wbr>PROMPT_<wbr>HISTORY is set, so Claude Code keeps no transcripts, and nothing new can be read.');
     }
     // Not a warning: what is shown is right, only not complete yet.
     const reading = view.reading ? `<p class="banner reading">${escapeHtml(readingLine(view.reading))}</p>` : '';
@@ -361,8 +362,8 @@ function grouped<T extends { group?: string }>(options: readonly T[], option: (o
 /** Refresh and Export CSV…, and the line that says when the page was refreshed and how new its newest record is. */
 function status(view: PanelView): string {
     const report = view.report;
-    const newest = report?.history.newest != null ? `newest record ${escapeHtml(view.formatTime(report.history.newest))}` : '';
-    const refreshed = view.refreshedAt !== undefined ? `refreshed ${escapeHtml(view.formatTime(view.refreshedAt))}` : '';
+    const newest = report?.history.newest != null ? `newest record ${timeOf(view, report.history.newest)}` : '';
+    const refreshed = view.refreshedAt !== undefined ? `refreshed ${timeOf(view, view.refreshedAt)}` : '';
     // Busy while a pass reads, rather than a click that seems to do nothing:
     // Refresh would only wait for it. Still focusable, so focus stays put.
     const refresh = view.reading
@@ -505,7 +506,7 @@ function dayColumns(report: UsageReport, view: PanelView): string {
         })
         .join('')}</div>
     <div class="columns-axis"><span>${escapeHtml(all[0])}</span><span>${escapeHtml(all[all.length - 1])}</span></div>
-    <p class="note">Days in ${escapeHtml(view.zone)}.${
+    <p class="note">Days in ${zoneName(view.zone)}.${
         hidden > 0 ? ` The newest ${MAX_DAY_COLUMNS} are drawn; ${hidden.toLocaleString('en-US')} earlier days with requests are in the totals.` : ''
     }${
         later === 1
@@ -620,11 +621,13 @@ function pagesOf<T>(items: T[]): T[][] {
  * view; as rendered, the first is.
  */
 function sectionHead(title: string, id: string, rows: number, options: { collapse?: boolean; info?: InfoKey } = {}): string {
+    // Its range as wide on every page as on its last, the widest, which it holds unseen: a page turned moves neither its buttons nor the list.
+    const last = Math.ceil(rows / PAGE_ROWS) * PAGE_ROWS - PAGE_ROWS + 1;
     const pager =
         rows > PAGE_ROWS
             ? `<nav class="pager" data-pages="${id}" aria-label="${escapeHtml(title)}, by page">` +
               '<button type="button" data-page="previous" aria-label="Previous page" title="Previous page" aria-disabled="true">‹</button>' +
-              `<output aria-live="polite">1–${PAGE_ROWS} of ${rows.toLocaleString('en-US')}</output>` +
+              `<span class="range"><output aria-live="polite">${pageRange(1, PAGE_ROWS, rows)}</output><span class="widest" aria-hidden="true">${pageRange(last, rows, rows)}</span></span>` +
               '<button type="button" data-page="next" aria-label="Next page" title="Next page">›</button></nav>'
             : '';
     // Shown by the page's script while two or more of the list's rows are open.
@@ -634,13 +637,20 @@ function sectionHead(title: string, id: string, rows: number, options: { collaps
     return `<div class="section-head">${heading}${collapse ? `<div class="head-tools">${collapse}${pager}</div>` : pager}</div>`;
 }
 
+/** A page's rows in a pager, in HTML: `11–20 of 25`, its first and last whole, and of what count: a line free to end only between them. */
+function pageRange(first: number, last: number, rows: number): string {
+    return `<span class="unbroken">${first.toLocaleString('en-US')}–${last.toLocaleString('en-US')}</span> <span class="unbroken">of ${rows.toLocaleString('en-US')}</span>`;
+}
+
 /**
  * The strip a list's pages sit in. Every one of them is in the document, so
  * a sort orders every row, not one page's; only the page in view can be
  * reached, the others are inert until the strip comes to rest on one.
  */
-function strip(id: string, title: string, rows: number, pages: string[], attributes = ''): string {
-    return `<div class="pages" id="${id}" role="region" aria-label="${escapeHtml(title)}" data-rows="${rows}" data-page-rows="${PAGE_ROWS}"${attributes}>${pages.join('')}</div>`;
+function strip(id: string, title: string, rows: number, pages: string[], attributes = '', name = title): string {
+    return `<div class="pages" id="${id}" role="region" aria-label="${escapeHtml(name)}" data-title="${escapeHtml(title)}" data-rows="${rows}" data-page-rows="${PAGE_ROWS}"${attributes}>${pages.join(
+        '',
+    )}</div>`;
 }
 
 function limitWindows(report: UsageReport, view: PanelView): string {
@@ -667,8 +677,8 @@ function limitWindows(report: UsageReport, view: PanelView): string {
                     w =>
                         `<li><span>${prefix(w)}${escapeHtml(w.limitType.replace(/_/g, ' '))} limit, ${w.hits.toLocaleString('en-US')} ${
                             w.hits === 1 ? 'request' : 'requests'
-                        } refused from ${escapeHtml(view.formatTime(w.firstTs))}</span><span class="reason">${
-                            w.resetsAt !== null ? `reset ${escapeHtml(view.formatTime(w.resetsAt * 1000))}` : ''
+                        } refused from ${timeOf(view, w.firstTs)}</span><span class="reason">${
+                            w.resetsAt !== null ? `reset ${timeOf(view, w.resetsAt * 1000)}` : ''
                         }</span></li>`,
                 )
                 .join('')}</ul>`,
@@ -695,8 +705,27 @@ interface Column {
     key: string;
     label: string;
     numeric?: boolean;
-    /** Its share of the width, alike on every page, so that a column does not move as the pages go by. */
-    width?: string;
+    /**
+     * Its width, in em of the page's text, alike on every page, so that a
+     * column does not move as the pages go by: what its header and its
+     * widest value take, measured. The label column has none, and takes
+     * what the others leave.
+     */
+    width?: number;
+    /**
+     * Where the list is too narrow for every column, the order it gives way
+     * in, the lowest first, its values in each row's details. A column with
+     * none stays longest: it gives way only where it and the opener at its
+     * narrowest no longer fit, and the opener never does.
+     */
+    keep?: number;
+    /**
+     * Its width once the list keeps only the columns that stay, its text
+     * wrapping at its spaces: a session's start, its time under its day.
+     * Once the label has given way too, it takes what the others leave, and
+     * wraps only where that is too little.
+     */
+    wraps?: number;
     /**
      * Where a row's details open from: its cell made the button that opens
      * them, a row header (`wrap`), or a cell that holds that button itself
@@ -714,32 +743,161 @@ interface TableRow {
     detail?: { id: string; context?: string };
 }
 
+/** A list's columns, and how narrow its label column gets, in em, before a column gives way. */
+interface ListLayout {
+    columns: Column[];
+    labelMin: number;
+}
+
+/** Sessions: when, whose, which project, how long, how many requests, what was processed, and its compactions. */
+function sessionLayout(agents: boolean): ListLayout {
+    return {
+        labelMin: 8,
+        columns: [
+            // The widest start, 2026-04-04 04:44 in the system font of macOS, whose
+            // digits are not all as wide, needs 11.5em with its paddings, its
+            // date alone 8.4em: half an em more, for a font wider still.
+            { key: 'started', label: 'Started', width: 12, wraps: 9, opener: 'wrap' },
+            ...(agents ? [{ key: 'agent', label: 'Agent', width: 7.5, keep: 3 }] : []),
+            // Last of all: it is not what opens the row, and its details name it.
+            { key: 'label', label: 'Project', keep: 5 },
+            // 167 h 59 min, a long-lived session's in a long range, takes 7.45em with its paddings.
+            { key: 'active', label: 'Active', numeric: true, width: 7.5, keep: 4, info: 'active' },
+            { key: 'requests', label: 'Requests', numeric: true, width: 6.5, keep: 2 },
+            { key: 'processed', label: 'Processed', numeric: true, width: 10 },
+            { key: 'compactions', label: 'Compactions', numeric: true, width: 8.5, keep: 1 },
+        ],
+    };
+}
+
+/** Projects: which, in how many sessions, what was processed, and its share. */
+function projectLayout(): ListLayout {
+    return {
+        labelMin: 8,
+        columns: [
+            { key: 'label', label: 'Project', opener: 'wrap' },
+            { key: 'sessions', label: 'Sessions', numeric: true, width: 6, keep: 2 },
+            { key: 'processed', label: 'Processed', numeric: true, width: 10 },
+            { key: 'share', label: 'Share', numeric: true, width: 6, keep: 1 },
+        ],
+    };
+}
+
+/**
+ * Accounts: which, whose, in how many sessions, what was processed, and its
+ * share. Its agent goes last: two agents' Not recorded read alike. Its
+ * label is wider, a name, a badge and Name… wrapping beneath it.
+ */
+function accountLayout(both: boolean): ListLayout {
+    return {
+        labelMin: 12,
+        columns: [
+            { key: 'label', label: 'Account', opener: 'inside' },
+            ...(both ? [{ key: 'agent', label: 'Agent', width: 7.5, keep: 3 }] : []),
+            { key: 'sessions', label: 'Sessions', numeric: true, width: 6, keep: 2 },
+            { key: 'processed', label: 'Processed', numeric: true, width: 10 },
+            { key: 'share', label: 'Share', numeric: true, width: 6, keep: 1 },
+        ],
+    };
+}
+
+/** The narrowest a label column gets beside the last column to give way, in em: a name's first letters, its title whole. */
+const LABEL_FLOOR = 8;
+
+/**
+ * Where a list's columns give way, in em of its width: each below what it
+ * takes with the columns that stay longer, beside the label at its
+ * narrowest; and below what the columns that stay longest take, the one
+ * that wraps wraps. A label that may give way goes next, below what those
+ * take wrapped beside it at its narrowest; and last, below what they take
+ * beside the opener at its narrowest, they give way too, the opener alone
+ * left, its rows' details the rest.
+ */
+function narrowing(layout: ListLayout): { gone: Map<string, number>; wraps: number } {
+    const round = (em: number) => Math.round(em * 10) / 10;
+    const always = layout.columns.filter(c => c.keep === undefined);
+    const stays = always.reduce((sum, c) => sum + (c.width ?? 0), layout.labelMin);
+    const gone = new Map<string, number>();
+    let needs = stays;
+    for (const c of layout.columns.filter(c => c.keep !== undefined && c.key !== 'label').sort((a, b) => (b.keep ?? 0) - (a.keep ?? 0))) {
+        needs += c.width ?? 0;
+        gone.set(c.key, round(needs));
+    }
+    if (layout.columns.some(c => c.key === 'label' && c.keep !== undefined)) {
+        gone.set('label', round(always.reduce((sum, c) => sum + (c.wraps ?? c.width ?? 0), layout.labelMin)));
+    }
+    const opener = always.find(c => c.opener !== undefined);
+    const rest = always.filter(c => c !== opener);
+    const floor = rest.reduce((sum, c) => sum + (c.width ?? 0), opener?.wraps ?? opener?.width ?? LABEL_FLOOR);
+    rest.forEach(c => gone.set(c.key, round(floor)));
+    return { gone, wraps: round(stays) };
+}
+
+/**
+ * The container rules for every width at which a column of a list the page
+ * can show gives way, or wraps; and, below the one at which the label gives
+ * way, the column that wraps takes what the others leave: the table would
+ * otherwise share it out among them all.
+ */
+function narrowCss(): string {
+    const gone = new Set<number>();
+    const wraps = new Set<number>();
+    const widens = new Set<string>();
+    for (const layout of [sessionLayout(true), sessionLayout(false), projectLayout(), accountLayout(true), accountLayout(false)]) {
+        const narrow = narrowing(layout);
+        narrow.gone.forEach(em => gone.add(em));
+        if (layout.columns.some(c => c.wraps !== undefined)) {
+            wraps.add(narrow.wraps);
+            const label = narrow.gone.get('label');
+            if (label !== undefined) {
+                widens.add(`@container list (width < ${label}em) { table.page col[data-wraps="${narrow.wraps}"] { width: auto !important; } }`);
+            }
+        }
+    }
+    return [
+        ...[...gone].sort((a, b) => b - a).map(em => `@container list (width < ${em}em) { table.page [data-gone="${em}"] { display: none; } }`),
+        ...[...wraps].map(
+            em =>
+                `@container list (width < ${em}em) { table.page col[data-wraps="${em}"] { width: var(--wrapped) !important; } table.page [data-wraps="${em}"] button.twist { white-space: normal; } }`,
+        ),
+        // After the rules above, which they win against where both hold.
+        ...widens,
+    ].join('\n');
+}
+
 /**
  * A sortable table, a page of it per `PAGE_ROWS` rows. Each row carries its
  * sort keys, so the page can keep the sort across updates, and each page its
  * own header, which sorts them all. A row with details opens to them, in a
  * band beneath it, from its opener column.
  */
-function table(id: string, title: string, columns: Column[], rows: TableRow[], initial: string, options: { info?: InfoKey } = {}): string {
+function table(id: string, title: string, layout: ListLayout, rows: TableRow[], initial: string, options: { info?: InfoKey } = {}): string {
+    const columns = layout.columns;
     const opens = rows.some(r => r.detail !== undefined);
+    const narrow = narrowing(layout);
+    // Where it gives way, or wraps, on its column, its header and its cells alike.
+    const fit = (c: Column | undefined) =>
+        c === undefined ? '' : narrow.gone.has(c.key) ? ` data-gone="${narrow.gone.get(c.key)}"` : c.wraps !== undefined ? ` data-wraps="${narrow.wraps}"` : '';
     const cell = (r: TableRow, c: number, html: string) => {
         const column = columns[c];
         const label = column?.key === 'label' ? ' label' : '';
         if (column?.opener && r.detail) {
             if (column.opener === 'inside') {
-                return `<td class="opener${label}">${html}</td>`;
+                return `<td class="opener${label}"${fit(column)}>${html}</td>`;
             }
             const context = r.detail.context ? `<span class="sr-only">, ${escapeHtml(r.detail.context)}</span>` : '';
-            return `<th scope="row" class="opener${label}"><button type="button" class="twist" data-detail="${r.detail.id}" aria-expanded="false">${html}${context}</button></th>`;
+            return `<th scope="row" class="opener${label}"${fit(column)}><button type="button" class="twist" data-detail="${r.detail.id}" aria-expanded="false">${html}${context}</button></th>`;
         }
-        return `<td${column?.numeric ? ' class="num"' : label ? ' class="label"' : ''}>${html}</td>`;
+        return `<td${column?.numeric ? ' class="num"' : label ? ' class="label"' : ''}${fit(column)}>${html}</td>`;
     };
-    const head = `<colgroup>${columns.map(c => (c.width ? `<col style="width: ${c.width}">` : '<col>')).join('')}</colgroup>
+    const head = `<colgroup>${columns
+        .map(c => (c.width ? `<col${fit(c)} style="width: ${c.width}em${c.wraps !== undefined ? `; --wrapped: ${c.wraps}em` : ''}">` : `<col${fit(c)}>`))
+        .join('')}</colgroup>
         <thead><tr>${columns
             .map(
                 c =>
                     // The sort button first: the page reads a header's sort from its first button.
-                    `<th${c.numeric ? ' class="num"' : ''}${c.info ? ` aria-label="${escapeHtml(c.label)}"` : ''} aria-sort="${c.key === initial ? 'descending' : 'none'}">${
+                    `<th${c.numeric ? ' class="num"' : ''}${fit(c)}${c.info ? ` aria-label="${escapeHtml(c.label)}"` : ''} aria-sort="${c.key === initial ? 'descending' : 'none'}">${
                         c.info
                             ? `<span class="th-in"><button type="button" data-sort-key="${c.key}">${escapeHtml(c.label)}</button>${infoButton(c.info, c.label)}</span>`
                             : `<button type="button" data-sort-key="${c.key}">${escapeHtml(c.label)}</button>`
@@ -757,8 +915,10 @@ function table(id: string, title: string, columns: Column[], rows: TableRow[], i
             )
             .join('')}</tbody></table>`,
     );
+    // Its sort in its name, as the page says it once it sorts: a narrow panel may hide the column.
+    const by = columns.find(c => c.key === initial)?.label ?? initial;
     return `${sectionHead(title, id, rows.length, { collapse: opens, info: options.info })}
-        ${strip(id, title, rows.length, pages, ` data-sort="${initial}" data-ascending="false"`)}`;
+        ${strip(id, title, rows.length, pages, ` data-sort="${initial}" data-ascending="false"`, `${title}, sorted by ${by}, descending`)}`;
 }
 
 /**
@@ -830,13 +990,7 @@ function accounts(report: UsageReport, view: PanelView): string {
         ${table(
             'accounts',
             'Accounts',
-            [
-                { key: 'label', label: 'Account', opener: 'inside' },
-                ...(both ? [{ key: 'agent', label: 'Agent', width: '14%' }] : []),
-                { key: 'sessions', label: 'Sessions', numeric: true, width: both ? '12%' : '14%' },
-                { key: 'processed', label: 'Processed', numeric: true, width: both ? '20%' : '22%' },
-                { key: 'share', label: 'Share', numeric: true, width: '12%' },
-            ],
+            accountLayout(both),
             report.accounts.map(a => {
                 const label = labels.get(a.key);
                 const used = seen.get(a.key);
@@ -927,12 +1081,7 @@ function projects(report: UsageReport, view: PanelView): string {
         ${table(
             'projects',
             'Projects',
-            [
-                { key: 'label', label: 'Project', opener: 'wrap' },
-                { key: 'sessions', label: 'Sessions', numeric: true, width: '16%' },
-                { key: 'processed', label: 'Processed', numeric: true, width: '22%' },
-                { key: 'share', label: 'Share', numeric: true, width: '14%' },
-            ],
+            projectLayout(),
             report.projects.map(p => ({
                 detail: { id: detailId('p', p.projectKey) },
                 keys: { label: p.label, sessions: p.sessions, processed: p.totals.processed, share: p.totals.processed },
@@ -957,15 +1106,7 @@ function sessions(report: UsageReport, view: PanelView): string {
         ${table(
             'sessions',
             'Sessions',
-            [
-                { key: 'started', label: 'Started', width: agents ? '19%' : '22%', opener: 'wrap' },
-                ...(agents ? [{ key: 'agent', label: 'Agent', width: '13%' }] : []),
-                { key: 'label', label: 'Project' },
-                { key: 'active', label: 'Active', numeric: true, width: agents ? '11%' : '13%', info: 'active' },
-                { key: 'requests', label: 'Requests', numeric: true, width: agents ? '11%' : '12%' },
-                { key: 'processed', label: 'Processed', numeric: true, width: agents ? '15%' : '17%' },
-                { key: 'compactions', label: 'Compactions', numeric: true, width: agents ? '13%' : '14%' },
-            ],
+            sessionLayout(agents),
             report.sessions.map(s => {
                 return {
                     // Its button reads its start; which project it is, to a screen reader tabbing through the list.
@@ -981,7 +1122,7 @@ function sessions(report: UsageReport, view: PanelView): string {
                     },
                     // Its id, accounts, span, models and compactions are in its details.
                     cells: [
-                        escapeHtml(s.firstTs !== null ? view.formatTime(s.firstTs) : '—'),
+                        s.firstTs !== null ? timeOf(view, s.firstTs) : '—',
                         ...(agents ? [escapeHtml(AGENT_LABELS[s.provider])] : []),
                         `<span title="${escapeHtml(s.label)}">${escapeHtml(s.label)}</span>`,
                         formatActive(s.activeMs),
@@ -995,6 +1136,28 @@ function sessions(report: UsageReport, view: PanelView): string {
         )}
         ${capNote(report.omitted.sessions, 'sessions')}
     </section>`;
+}
+
+/**
+ * Text that may wrap only at its spaces, in HTML: a session's start wraps
+ * its time under its day, never within either, where a hyphen before a
+ * digit would otherwise end a line.
+ */
+function unbroken(text: string): string {
+    return text
+        .split(' ')
+        .map(word => `<span class="unbroken">${escapeHtml(word)}</span>`)
+        .join(' ');
+}
+
+/** A time zone's name, in HTML: it may wrap after each slash, America/ over Los_Angeles, where no browser wraps it by itself. */
+function zoneName(zone: string): string {
+    return zone.split('/').map(escapeHtml).join('/<wbr>');
+}
+
+/** A time as the page writes it, in HTML: its day and its time each whole. */
+function timeOf(view: PanelView, epochMs: number): string {
+    return unbroken(view.formatTime(epochMs));
 }
 
 /** A row's tokens processed, a lower bound marked as the page marks one: its models are in its details. */
@@ -1030,7 +1193,7 @@ function diagnostics(view: PanelView): string {
         rows.push([
             'History',
             `${report.history.requests.toLocaleString('en-US')} requests from ${report.history.files.toLocaleString('en-US')} files${
-                report.history.start !== null ? `, since ${escapeHtml(view.formatTime(report.history.start))}` : ''
+                report.history.start !== null ? `, since ${timeOf(view, report.history.start)}` : ''
             }`,
         ]);
         if (report.history.ahead > 0) {
@@ -1085,7 +1248,7 @@ function diagnostics(view: PanelView): string {
                 : 'no Claude Code configuration file found',
         ]);
     }
-    rows.push(['Time zone', escapeHtml(view.zone)]);
+    rows.push(['Time zone', zoneName(view.zone)]);
     const claude = view.agentsOn['claude-code']
         ? `<h3>Where Claude Code's records are read from</h3>
         ${rootList(view.roots)}
@@ -1177,8 +1340,24 @@ function folderFact(id: string, project: ProjectRef): string {
 
 /** A range's requests: how many, its first and last in the range. */
 function requestsFact(view: PanelView, report: UsageReport, t: UsageTotals): string {
-    const span = t.coverage.start !== null && t.coverage.newest !== null ? `, ${escapeHtml(view.formatTime(t.coverage.start))} to ${escapeHtml(view.formatTime(t.coverage.newest))}` : '';
-    return `${mark(view, t.provenance)}${t.coverage.requests.toLocaleString('en-US')} ${escapeHtml(rangePhrase(view, report))}${span}`;
+    const span = t.coverage.start !== null && t.coverage.newest !== null ? `, ${timeOf(view, t.coverage.start)} to ${timeOf(view, t.coverage.newest)}` : '';
+    return `${mark(view, t.provenance)}${t.coverage.requests.toLocaleString('en-US')} ${unbroken(rangePhrase(view, report))}${span}`;
+}
+
+/** A row's sessions in the range, counted. */
+function sessionsCount(n: number): string {
+    return `${n.toLocaleString('en-US')} ${n === 1 ? 'session' : 'sessions'}`;
+}
+
+/** A row's tokens processed in the range, as its list's Processed column writes them, which the narrowest panel gives up too. */
+function processedFact(view: PanelView, report: UsageReport, t: UsageTotals): [string, string] {
+    return ['Processed', `${processedCell(view, t)} ${unbroken(rangePhrase(view, report))}`];
+}
+
+/** A row's share of the total, as its list's Share column writes it; none of a total of nothing, as the column writes none. */
+function shareFact(view: PanelView, report: UsageReport, t: UsageTotals): [string, string][] {
+    const total = report.totals.processed;
+    return total > 0 ? [['Share', `${cut(t.processed / total, 1)} of the total processed ${unbroken(rangePhrase(view, report))}`]] : [];
 }
 
 /** What a row processed in the range, as the page's own section of it shows the whole: four bars, and what they hold besides. */
@@ -1206,27 +1385,29 @@ const MAX_BAND_COMPACTIONS = 10;
 /** The most of a project's sessions its details list, the largest; the rest are counted. */
 const MAX_BAND_SESSIONS = 5;
 
-/** A band: facts, as Diagnostics lists them, then sections side by side as the width allows, then its actions. */
+/** A band: facts, as Diagnostics lists them, then sections side by side as the width allows, each heading's words whole, then its actions. */
 function band(name: string, facts: [string, string][], sections: [string, string][], actions = ''): string {
     return `<div class="band" role="group" aria-label="${escapeHtml(`${name}: details`)}"><dl class="facts">${facts
         .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${v}</dd>`)
         .join('')}</dl>${
-        sections.length > 0 ? `<div class="band-sections">${sections.map(([heading, html]) => `<section><h3>${escapeHtml(heading)}</h3>${html}</section>`).join('')}</div>` : ''
+        sections.length > 0 ? `<div class="band-sections">${sections.map(([heading, html]) => `<section><h3>${unbroken(heading)}</h3>${html}</section>`).join('')}</div>` : ''
     }${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
 }
 
-/** A session's details: its id, folder, requests, accounts, what it processed, its models and its compactions. */
+/** A session's details: its id, folder, requests, tokens processed, accounts, what it processed, its models and its compactions. */
 function sessionBand(report: UsageReport, view: PanelView, s: SessionRow, labels: Map<string, AccountLabel>): string {
     const id = sessionDetail(s);
     const t = s.totals;
-    const started = s.firstTs !== null && t.coverage.start !== null && s.firstTs < t.coverage.start ? `, started ${escapeHtml(view.formatTime(s.firstTs))}` : '';
+    const started = s.firstTs !== null && t.coverage.start !== null && s.firstTs < t.coverage.start ? `, started ${timeOf(view, s.firstTs)}` : '';
     const facts: [string, string][] = [
         ['Session', `${escapeHtml(AGENT_LABELS[s.provider])} · ${idFact(id, 'copy-session', 'session ID', s.sessionId)}`],
         ['Folder', folderFact(id, s.project)],
-        ['Requests', `${requestsFact(view, report, t)}${started} · active ${formatActive(s.activeMs)}`],
+        // Its active time whole, as its list's cell is: a number never ends a line its unit begins.
+        ['Requests', `${requestsFact(view, report, t)}${started} · active <span class="unbroken">${formatActive(s.activeMs)}</span>${infoButton('active', 'Active', id)}`],
+        processedFact(view, report, t),
     ];
     if (hasAccounts(report) && s.accounts.length > 0) {
-        const used = s.accounts.map((key, i) => `${escapeHtml(labelOf(labels, key))} from ${escapeHtml(view.formatTime(s.accountsSince[i] ?? 0))}`).join(', then ');
+        const used = s.accounts.map((key, i) => `${escapeHtml(labelOf(labels, key))} from ${timeOf(view, s.accountsSince[i] ?? 0)}`).join(', then ');
         facts.push([s.accounts.length + s.moreAccounts > 1 ? 'Accounts' : 'Account', `${used}${s.moreAccounts > 0 ? `, and ${s.moreAccounts.toLocaleString('en-US')} more` : ''}`]);
     }
     const sections: [string, string][] = [
@@ -1239,7 +1420,7 @@ function sessionBand(report: UsageReport, view: PanelView, s: SessionRow, labels
         // The sizes the records give, and what started each: Codex's give neither.
         const items = shown.map(c => {
             const size = c.preTokens !== null || c.postTokens !== null ? `${c.preTokens?.toLocaleString('en-US') ?? '?'} → ${c.postTokens?.toLocaleString('en-US') ?? '?'}` : 'no size recorded';
-            return `<li><span>${escapeHtml(view.formatTime(c.timestamp))}${c.trigger ? ` · ${escapeHtml(c.trigger)}` : ''}</span><span class="reason">${size}</span></li>`;
+            return `<li><span>${timeOf(view, c.timestamp)}${c.trigger ? ` · ${escapeHtml(c.trigger)}` : ''}</span><span class="reason">${size}</span></li>`;
         });
         sections.push([
             `Compactions ${rangePhrase(view, report)}`,
@@ -1250,11 +1431,13 @@ function sessionBand(report: UsageReport, view: PanelView, s: SessionRow, labels
 }
 
 /**
- * An account's details: its ids, number and names, when it was used, its
- * other organizations or workspaces, what it processed in the range, its
- * models, projects and usage limits; and, where the page offers the account
- * filter, the button that shows it alone. The sessions that record none
- * say why instead.
+ * An account's details: its agent, where its list names agents, its ids,
+ * number and names, when it was used, its other organizations or
+ * workspaces, its requests, sessions, tokens processed and share in the
+ * range, what it processed, its models, projects and usage limits; and, where the page
+ * offers the account filter, the button that shows it alone. The sessions
+ * that record none say why instead. Every column of its row is here, as a
+ * narrow panel gives some up.
  */
 function accountBand(report: UsageReport, view: PanelView, a: AccountRow, labels: Map<string, AccountLabel>): string {
     const id = detailId('a', a.key);
@@ -1262,7 +1445,8 @@ function accountBand(report: UsageReport, view: PanelView, a: AccountRow, labels
     const label = labels.get(a.key);
     const name = labelOf(labels, a.key);
     const codex = a.provider === 'codex';
-    const facts: [string, string][] = [];
+    // Whose it is, where its list says so: two agents' accounts listed.
+    const facts: [string, string][] = new Set(report.accounts.map(x => x.provider)).size > 1 ? [['Agent', escapeHtml(AGENT_LABELS[a.provider])]] : [];
     if (!a.owner) {
         const why = NOT_RECORDED_REASONS[a.provider];
         facts.push(['Why no account', escapeHtml(`${why.charAt(0).toUpperCase()}${why.slice(1)}`)]);
@@ -1301,8 +1485,9 @@ function accountBand(report: UsageReport, view: PanelView, a: AccountRow, labels
         }
     }
     if (seen?.firstTs != null && seen.lastTs != null) {
-        facts.push(['Used', `${escapeHtml(view.formatTime(seen.firstTs))} to ${escapeHtml(view.formatTime(seen.lastTs))}, over the whole history`]);
+        facts.push(['Used', `${timeOf(view, seen.firstTs)} to ${timeOf(view, seen.lastTs)}, over the whole history`]);
     }
+    facts.push(['Requests', `${requestsFact(view, report, a.totals)} · ${sessionsCount(a.sessions)}`], processedFact(view, report, a.totals), ...shareFact(view, report, a.totals));
     const sections: [string, string][] = [
         [`Processed ${rangePhrase(view, report)}`, processedSection(a.totals)],
         ['Models', modelsSection(view, a.totals, a.models)],
@@ -1318,9 +1503,10 @@ function accountBand(report: UsageReport, view: PanelView, a: AccountRow, labels
                 .reverse()
                 .map(
                     w =>
-                        `<li><span>${escapeHtml(w.limitType.replace(/_/g, ' '))} limit, ${w.hits.toLocaleString('en-US')} ${w.hits === 1 ? 'request' : 'requests'} refused from ${escapeHtml(
-                            view.formatTime(w.firstTs),
-                        )}</span><span class="reason">${w.resetsAt !== null ? `reset ${escapeHtml(view.formatTime(w.resetsAt * 1000))}` : ''}</span></li>`,
+                        `<li><span>${escapeHtml(w.limitType.replace(/_/g, ' '))} limit, ${w.hits.toLocaleString('en-US')} ${w.hits === 1 ? 'request' : 'requests'} refused from ${timeOf(
+                            view,
+                            w.firstTs,
+                        )}</span><span class="reason">${w.resetsAt !== null ? `reset ${timeOf(view, w.resetsAt * 1000)}` : ''}</span></li>`,
                 )
                 .join('')}</ul>`,
         ]);
@@ -1335,13 +1521,15 @@ function accountBand(report: UsageReport, view: PanelView, a: AccountRow, labels
     return band(a.owner ? `Account ${name}` : `Not recorded, ${AGENT_LABELS[a.provider]}`, facts, sections, showOnly);
 }
 
-/** A project's details: its folder, requests, agents and accounts, what it processed, its models and its largest sessions listed. */
+/** A project's details: its folder, requests, sessions, tokens processed and share, agents and accounts, what it processed, its models and its largest sessions listed. */
 function projectBand(report: UsageReport, view: PanelView, p: ProjectRow, labels: Map<string, AccountLabel>): string {
     const id = detailId('p', p.projectKey);
     const t = p.totals;
     const facts: [string, string][] = [
         ['Folder', folderFact(id, p.project)],
-        ['Requests', `${requestsFact(view, report, t)} · ${p.sessions.toLocaleString('en-US')} ${p.sessions === 1 ? 'session' : 'sessions'}`],
+        ['Requests', `${requestsFact(view, report, t)} · ${sessionsCount(p.sessions)}`],
+        processedFact(view, report, t),
+        ...shareFact(view, report, t),
     ];
     if (p.agents.length > 1) {
         facts.push(['Agents', p.agents.map(g => `${escapeHtml(AGENT_LABELS[g.provider])} ${formatNumber(g.processed)} ${cutPercent(t.processed > 0 ? g.processed / t.processed : 0)}`).join(' · ')]);
@@ -1366,7 +1554,7 @@ function projectBand(report: UsageReport, view: PanelView, p: ProjectRow, labels
             `<ul class="plain-list">${largest
                 .map(
                     s =>
-                        `<li><span>${escapeHtml(s.firstTs !== null ? view.formatTime(s.firstTs) : '—')}${agents ? ` · ${escapeHtml(AGENT_LABELS[s.provider])}` : ''}</span><span class="reason">${processedCell(view, s.totals)}</span></li>`,
+                        `<li><span>${s.firstTs !== null ? timeOf(view, s.firstTs) : '—'}${agents ? ` · ${escapeHtml(AGENT_LABELS[s.provider])}` : ''}</span><span class="reason">${processedCell(view, s.totals)}</span></li>`,
                 )
                 .join('')}</ul>${
                 more > 0
@@ -1599,6 +1787,8 @@ export function renderUsagePage(nonce: string, csp: string, first: PanelFragment
 <style>
 ${THEME_TOKENS_CSS}
 * { box-sizing: border-box; }
+/* The window's scrollbar, where it takes room, keeps its room as the page grows or shrinks past the window: the lists' width, which a band's height changes, never moves with it. */
+html { scrollbar-gutter: stable; }
 body {
     font-family: var(--vscode-font-family);
     font-size: var(--vscode-font-size);
@@ -1612,7 +1802,8 @@ body {
 #controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; }
 /* Two regions, updated apart, laid out as one row. */
 #choices, #status { display: contents; }
-.segmented { display: inline-flex; }
+/* Wrapped in a narrow panel, each line of a group starts at its edge, a line apart from the next. */
+.segmented { display: inline-flex; flex-wrap: wrap; row-gap: 4px; max-width: 100%; padding-left: 1px; }
 button {
     padding: 3px 10px;
     color: var(--vscode-button-secondaryForeground, var(--ink));
@@ -1622,9 +1813,10 @@ button {
     cursor: pointer;
     font: inherit;
 }
-.segmented button { border-radius: 0; margin-left: -1px; }
-.segmented button:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
-.segmented button:last-child { border-radius: 0 3px 3px 0; }
+.segmented button { border-radius: 0; margin-left: -1px; white-space: nowrap; }
+/* A group's ends rounded, and, wrapped in a narrow panel, each line's ends, which the page's script marks: no selector finds them. */
+.segmented button:first-child, .segmented button.line-start { border-top-left-radius: 3px; border-bottom-left-radius: 3px; }
+.segmented button:last-child, .segmented button.line-end { border-top-right-radius: 3px; border-bottom-right-radius: 3px; }
 button[aria-pressed="true"], button.primary {
     color: var(--vscode-button-foreground);
     background: var(--vscode-button-background);
@@ -1678,14 +1870,27 @@ thead th.num, td.num { text-align: right; }
 thead th button { font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit; background: none; border: 0; padding: 0; }
 tbody td { padding: 3px 8px; font-variant-numeric: tabular-nums; }
 tbody tr:hover { background: var(--vscode-list-hoverBackground); }
-/* Columns are as wide on every page. In a narrow panel a project's name is
-   cut, its title whole; every other cell wraps, so no figure is lost. */
-table.page :is(td, tbody th), table.page th button { overflow-wrap: anywhere; }
+/* Columns are as wide on every page, each as its header and its widest
+   value, the label taking the rest. No word or figure is broken across
+   lines: in a narrow panel a name is cut, its title whole, and the columns
+   a list can do without give way, the least needed first, their values in
+   each row's details. */
+table.page th button, table.page td.num, .unbroken { white-space: nowrap; }
 table.page th button { max-width: 100%; }
 table.page :is(td, th).label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.section-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 12px; }
+${narrowCss()}
+/* A list's pager and Collapse All beside its heading, or beneath it at the right where the panel is too narrow, each whole. */
+.section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; margin: 0 0 12px; }
+.section-head > .pager, .head-tools { margin-left: auto; }
+.collapse-all { white-space: nowrap; }
+/* The pager's range in one cell with its widest, unseen, which sizes it. */
+.pager .range { display: inline-grid; }
+.pager .range > * { grid-area: 1 / 1; align-self: center; text-align: center; }
+.pager .range .widest { visibility: hidden; }
 select.account-filter {
-    max-width: 22em;
+    min-width: 0;
+    max-width: min(22em, 100%);
+    text-overflow: ellipsis;
     padding: 2px 6px;
     font: inherit;
     color: var(--vscode-dropdown-foreground, var(--ink));
@@ -1695,7 +1900,7 @@ select.account-filter {
 }
 select.account-filter:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
 /* An account's name, and what tells it apart below it: each line cut, its title whole. */
-.account-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.account-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
 .account-name { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .account-line .badge { flex: none; color: var(--ink-muted); font-size: 0.85em; }
 .account-line button.name { flex: none; margin-left: auto; padding: 0 6px; font-size: 0.85em; }
@@ -1706,6 +1911,7 @@ select.account-filter:focus-visible { outline: 1px solid var(--vscode-focusBorde
 /* Pages snap: a swipe comes to rest on a page's edge, the next one, or past
    it if long or fast, and the pager follows wherever it rests. */
 .pages {
+    container: list / inline-size;
     display: flex;
     align-items: flex-start;
     overflow-x: auto;
@@ -1718,11 +1924,20 @@ select.account-filter:focus-visible { outline: 1px solid var(--vscode-focusBorde
 table.page { table-layout: fixed; }
 .truncation { color: var(--ink-muted); font-size: 0.9em; font-style: italic; margin: 10px 0 0; }
 .plain-list { list-style: none; padding: 0; margin: 8px 0 0; }
-.plain-list li { display: flex; justify-content: space-between; gap: 16px; padding: 2px 0; }
+.plain-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; padding: 2px 0; }
+.plain-list li > :last-child { margin-left: auto; }
 .path { overflow-wrap: anywhere; }
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 8px 0 0; }
 .facts dt { color: var(--ink-muted); }
 .facts dd { margin: 0; }
+/* A word wider than its line, an address, a file's name or a host's, breaks where it must; a date or a time, in its spans, never does. */
+.band .facts dd, #diagnostics .facts dd, .plain-list li > :first-child, .banner, .empty-state p, #status .muted { min-width: 0; overflow-wrap: anywhere; }
+/* Diagnostics' facts each beneath its name where the panel is narrow, as a band's are. */
+#diagnostics { container-type: inline-size; }
+@container (max-width: 460px) {
+    #diagnostics .facts { grid-template-columns: minmax(0, 1fr); }
+    #diagnostics .facts dd { margin-bottom: 4px; }
+}
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; }
 .empty-state ul { padding-left: 18px; }
 details.reads { margin: 8px 0 0; }
@@ -1765,16 +1980,13 @@ button.twist::before {
 }
 button.twist[aria-expanded="true"]::before { transform: rotate(90deg); }
 button.twist:focus-visible { outline: none; }
-/* A row header that is not a label, a session's start, wraps as its cell did: no figure is cut. */
-table.page tbody th:not(.label) button.twist { white-space: normal; }
 .account-line button.twist { flex: 0 1 auto; min-width: 0; }
 table.opens thead th:first-child { padding-left: 24px; }
 table.opens tbody tr:not(.detail) { cursor: pointer; }
 tr.open > * { background: var(--vscode-list-inactiveSelectionBackground); }
 tr.open > :first-child { box-shadow: inset 2px 0 0 var(--vscode-peekView-border, var(--accent)); }
-table.opens tr:has(button.twist:focus-visible) > * { box-shadow: inset 0 1px 0 var(--vscode-focusBorder), inset 0 -1px 0 var(--vscode-focusBorder); }
-table.opens tr:has(button.twist:focus-visible) > :first-child { box-shadow: inset 1px 0 0 var(--vscode-focusBorder), inset 0 1px 0 var(--vscode-focusBorder), inset 0 -1px 0 var(--vscode-focusBorder); }
-table.opens tr:has(button.twist:focus-visible) > :last-child { box-shadow: inset -1px 0 0 var(--vscode-focusBorder), inset 0 1px 0 var(--vscode-focusBorder), inset 0 -1px 0 var(--vscode-focusBorder); }
+/* The focused row's ring, on the row: its last cell may be one a narrow panel hides. */
+table.opens tr:has(button.twist:focus-visible) { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
 tbody tr.detail:hover { background: none; }
 tr.detail > td { padding: 0 0 10px; cursor: auto; white-space: normal; }
 /* Rows on a page not in view keep their bands, unshown: the strip is as tall as the page in view. */
@@ -1796,7 +2008,7 @@ table.page[inert] tr.detail { display: none; }
 .band button.copy, .collapse-all { padding: 0 6px; font-size: 0.85em; }
 .band button.copy { margin-left: 6px; }
 .band .actions { margin-top: 12px; }
-.head-tools { display: inline-flex; align-items: center; gap: 10px; }
+.head-tools { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px 10px; }
 @container (max-width: 700px) {
     .band-sections { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -1880,18 +2092,26 @@ ${INFO_TIP_SCRIPT}
     /**
      * The (i) a tip belongs to, found again after an update or a page turned:
      * a header's on its list's page in view; else itself while it can be
-     * reached; else the first of its key that can.
+     * reached; a band's in its band, written anew, or none; else the first of
+     * its key that can.
      */
     function findTip(button, key) {
+        // Drawn: not in a column a narrowed panel gave up.
+        const drawn = b => b.isConnected && b.getClientRects().length > 0;
         const strip = button.closest && button.closest('thead') ? button.closest('.pages[id]') : null;
         const current = strip ? document.getElementById(strip.id) : null;
         if (current) {
             const page = pagesIn(current)[at[current.id] || 0];
             const again = page ? page.querySelector('button.info[data-info="' + key + '"]') : null;
-            if (again) { return again; }
+            if (again && drawn(again)) { return again; }
         }
-        const reachable = b => b.isConnected && !(b.closest && (b.closest('[inert]') || b.closest('[hidden]')));
+        const reachable = b => drawn(b) && !(b.closest && (b.closest('[inert]') || b.closest('[hidden]')));
         if (reachable(button)) { return button; }
+        const band = button.getAttribute && button.getAttribute('data-band');
+        if (band) {
+            const own = document.querySelector('button.info[data-info="' + key + '"][data-band="' + band + '"]');
+            return own && reachable(own) ? own : null;
+        }
         return Array.from(document.querySelectorAll('button.info[data-info="' + key + '"]')).find(reachable) || null;
     }
     const tips = infoTips({ findAgain: findTip, live: () => document.getElementById('live') });
@@ -1966,9 +2186,10 @@ ${INFO_TIP_SCRIPT}
                 band = document.createElement('tr');
                 band.className = 'detail';
                 band.id = 'band-' + id;
-                band.insertCell().colSpan = row.cells.length;
+                band.insertCell();
                 row.after(band);
             }
+            fitBand(band);
             const cell = band.cells[0];
             const html = contents[id] || PLACEHOLDER;
             if (written.get(cell) !== html) {
@@ -1983,6 +2204,50 @@ ${INFO_TIP_SCRIPT}
             const strip = document.getElementById(button.dataset.collapse);
             button.hidden = !strip || strip.querySelectorAll('tr.detail').length < 2;
         });
+    }
+
+    /**
+     * A group of buttons a narrow panel wraps: each line's first and last
+     * marked, for their corners to round as the group's own ends do.
+     */
+    function rounds() {
+        controls.querySelectorAll('.segmented').forEach(group => {
+            const buttons = Array.from(group.children);
+            buttons.forEach((button, i) => {
+                const starts = i > 0 && buttons[i - 1].offsetTop !== button.offsetTop;
+                const ends = i < buttons.length - 1 && buttons[i + 1].offsetTop !== button.offsetTop;
+                if (button.classList.contains('line-start') !== starts) { button.classList.toggle('line-start', starts); }
+                if (button.classList.contains('line-end') !== ends) { button.classList.toggle('line-end', ends); }
+            });
+        });
+    }
+
+    /**
+     * A band spans the columns its row shows: one spanning those a narrow
+     * panel hides too would make columns of its own, beside them, which
+     * squeeze the rest. Whether it changed.
+     */
+    function fitBand(band) {
+        const row = band.previousElementSibling;
+        const cell = band.cells[0];
+        if (!row || !cell) { return false; }
+        const span = Math.max(1, Array.prototype.filter.call(row.cells, c => getComputedStyle(c).display !== 'none').length);
+        if (cell.colSpan === span) { return false; }
+        cell.colSpan = span;
+        return true;
+    }
+    // As the panel narrows or widens, columns give way or come back: each open
+    // band spans those shown, and a tip open goes back to its (i), which that
+    // moved after the tip was placed for the new width. Watched on the
+    // controls, as wide as the lists: a band's own height, which it changes,
+    // is not what this is for.
+    if (typeof ResizeObserver === 'function') {
+        new ResizeObserver(() => {
+            rounds();
+            let moved = false;
+            document.querySelectorAll('#body tr.detail').forEach(band => { moved = fitBand(band) || moved; });
+            if (moved) { tips.again(); }
+        }).observe(document.getElementById('controls'));
     }
 
     /** Open a row's details, or close them; the host renders them, and the page keeps which are open. */
@@ -2087,10 +2352,16 @@ ${INFO_TIP_SCRIPT}
             tbody.appendChild(row);
             if (bands.has(row)) { tbody.appendChild(bands.get(row)); }
         });
+        let by = '';
         strip.querySelectorAll('thead th').forEach(th => {
             const key = th.querySelector('button') && th.querySelector('button').dataset.sortKey;
             th.setAttribute('aria-sort', key !== state.key ? 'none' : state.ascending ? 'ascending' : 'descending');
+            if (key === state.key) { by = th.querySelector('button').textContent; }
         });
+        // In the list's name too: a narrow panel may hide the column it is sorted by, and the header with it.
+        if (strip.dataset.title && by) {
+            strip.setAttribute('aria-label', strip.dataset.title + ', sorted by ' + by + ', ' + (state.ascending ? 'ascending' : 'descending'));
+        }
     }
 
     // The page a strip has come to rest on: the only one that can be reached,
@@ -2125,11 +2396,20 @@ ${INFO_TIP_SCRIPT}
             const per = Number(strip.dataset.pageRows);
             const rows = Number(strip.dataset.rows);
             const count = n => n.toLocaleString('en-US');
-            const line = count(index * per + 1) + '–' + count(Math.min(rows, (index + 1) * per)) + ' of ' + count(rows);
+            const span = count(index * per + 1) + '–' + count(Math.min(rows, (index + 1) * per));
             // Written only when it changes: it is a live region, which a
-            // screen reader would read out again on every update.
+            // screen reader would read out again on every update. Its first
+            // and last whole, and of what count, as the host writes them.
             const output = pager.querySelector('output');
-            if (output.textContent !== line) { output.textContent = line; }
+            if (output.textContent !== span + ' of ' + count(rows)) {
+                const whole = text => {
+                    const part = document.createElement('span');
+                    part.className = 'unbroken';
+                    part.textContent = text;
+                    return part;
+                };
+                output.replaceChildren(whole(span), ' ', whole('of ' + count(rows)));
+            }
             pager.querySelector('[data-page="previous"]').setAttribute('aria-disabled', String(index === 0));
             pager.querySelector('[data-page="next"]').setAttribute('aria-disabled', String(index >= pages.length - 1));
         }
@@ -2315,6 +2595,27 @@ ${INFO_TIP_SCRIPT}
         }
     }
 
+    /** The header's control a row draws nearest its column at index, the one before it first. */
+    function nearestShown(row, index) {
+        const cells = Array.from(row.cells);
+        return cells.slice(0, index).reverse().concat(cells.slice(index))
+            .map(th => th.querySelector('button'))
+            .find(button => button && button.getClientRects().length > 0) || null;
+    }
+
+    /**
+     * A header's control a narrowed panel hides, its column given way, hands
+     * the keyboard's focus to the nearest one its row still shows, the one
+     * before it first, rather than to nothing.
+     */
+    function refocus(e) {
+        const gone = e.target;
+        const cell = !e.relatedTarget && gone && gone.closest ? gone.closest('thead th') : null;
+        if (!cell || gone.getClientRects().length > 0) { return; }
+        const nearest = nearestShown(cell.parentElement, Array.from(cell.parentElement.cells).indexOf(cell));
+        if (nearest) { nearest.focus({ preventScroll: true }); }
+    }
+
     document.addEventListener('focusout', e => {
         const select = e.target;
         if (deferred && select && select.matches && select.matches('select[data-account-filter]')) {
@@ -2323,6 +2624,7 @@ ${INFO_TIP_SCRIPT}
                 if (deferred && select.isConnected && !inUse(select)) { updateSelect(select, deferred); }
             }, 0);
         }
+        refocus(e);
     });
 
     let shown = { status: null, body: null, diagnostics: null };
@@ -2337,6 +2639,8 @@ ${INFO_TIP_SCRIPT}
         const box = focused && focused !== document.body && focused.getBoundingClientRect ? focused.getBoundingClientRect() : null;
         const seen = !!box && box.bottom > 0 && box.top < window.innerHeight;
         let selector = () => null;
+        // A header's control: its list, and its column's place in the header.
+        let header = null;
         if (focused && focused.matches('button')) {
             const attribute = ['data-action', 'data-range', 'data-scope', 'data-agent-filter', 'data-sort-key', 'data-page', 'data-detail', 'data-collapse', 'data-detail-action', 'data-info'].find(a =>
                 focused.getAttribute(a),
@@ -2345,6 +2649,8 @@ ${INFO_TIP_SCRIPT}
             // the update is arranged, and a pager's in its pager: two lists
             // share their sort keys, and every page has a header.
             const strip = (attribute === 'data-sort-key' || (attribute === 'data-info' && focused.closest('thead'))) && focused.closest('.pages[id]');
+            const cell = strip ? focused.closest('th') : null;
+            if (cell) { header = { id: strip.id, column: Array.prototype.indexOf.call(cell.parentElement.cells, cell) }; }
             const pager = attribute === 'data-page' && focused.closest('nav[data-pages]');
             // An account's Name… is found again by its row's key: every row
             // has one; an agent's Turn On or Choose Folder… by its agent.
@@ -2396,27 +2702,37 @@ ${INFO_TIP_SCRIPT}
                 }
                 applyDetails();
                 arrange();
+                // The choices' labels written again may wrap a group otherwise.
+                rounds();
             });
             const restore = selector();
-            if (restore) {
-                const again = document.querySelector(restore);
-                if (again && again !== document.activeElement) {
-                    // On a page of its list that is not in view, as a row an
-                    // update moved: that page first, where it can take focus.
-                    const page = again.closest && again.closest('.pages > .page');
-                    if (page && page.inert) { turn(page.parentElement, pagesIn(page.parentElement).indexOf(page), false); }
-                    // Without scrolling to it: the reader may have scrolled away from what they last pressed.
-                    again.focus({ preventScroll: true });
-                    // Seen before, it is brought back the least way: a row's own control with its whole row, which
-                    // its focus ring marks; a band's alone, as a band can be taller than the window.
-                    if (seen) {
-                        const row = again.closest ? again.closest('tr') : null;
-                        const target = row && !row.classList.contains('detail') ? row : again;
-                        // One taller than the window, as a long list of limits in a short panel, stays where the reader left it.
-                        const box = target.getBoundingClientRect ? target.getBoundingClientRect() : null;
-                        if (!(box && box.bottom - box.top > window.innerHeight && box.bottom > 0 && box.top < window.innerHeight)) {
-                            target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-                        }
+            let again = restore ? document.querySelector(restore) : null;
+            // A header's control the update's layout does not draw, its column
+            // given way or gone with an agent: the nearest its list's header
+            // draws, as a panel narrowed under it hands focus on.
+            if (header && !(again && again.getClientRects().length > 0)) {
+                const row = document.querySelector('#' + header.id + ' > .page:nth-child(' + ((at[header.id] || 0) + 1) + ') thead tr');
+                // From where its column is now, which an agent's column come before it moves; else, gone, from where it was.
+                const own = again && again.closest ? again.closest('th') : null;
+                const column = own && row && own.parentElement === row ? Array.prototype.indexOf.call(row.cells, own) : header.column;
+                again = (row && nearestShown(row, column)) || again;
+            }
+            if (again && again !== document.activeElement) {
+                // On a page of its list that is not in view, as a row an
+                // update moved: that page first, where it can take focus.
+                const page = again.closest && again.closest('.pages > .page');
+                if (page && page.inert) { turn(page.parentElement, pagesIn(page.parentElement).indexOf(page), false); }
+                // Without scrolling to it: the reader may have scrolled away from what they last pressed.
+                again.focus({ preventScroll: true });
+                // Seen before, it is brought back the least way: a row's own control with its whole row, which
+                // its focus ring marks; a band's alone, as a band can be taller than the window.
+                if (seen) {
+                    const row = again.closest ? again.closest('tr') : null;
+                    const target = row && !row.classList.contains('detail') ? row : again;
+                    // One taller than the window, as a long list of limits in a short panel, stays where the reader left it.
+                    const box = target.getBoundingClientRect ? target.getBoundingClientRect() : null;
+                    if (!(box && box.bottom - box.top > window.innerHeight && box.bottom > 0 && box.top < window.innerHeight)) {
+                        target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
                     }
                 }
             }
@@ -2550,6 +2866,7 @@ ${INFO_TIP_SCRIPT}
 
     applyDetails();
     arrange();
+    rounds();
     // Back where it was when it was hidden, the page from the HTML laid out as
     // it was then: at what it was at, else at its scroll.
     const diagnostics = document.getElementById('diagnostics');

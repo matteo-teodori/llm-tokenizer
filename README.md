@@ -181,7 +181,9 @@ one, and for every account or one:
   projects and sessions, sortable, a row's details a click away, with each
   session's active time, and the usage limits you reached, newest first; a
   long list shows ten rows a page, and a swipe or the ‹ › beside its heading
-  turns the page;
+  turns the page; in a narrow panel a list keeps the columns it needs most,
+  the others in each row's details, breaks no word or figure, and nothing
+  on the page runs past its edge;
 - once the history holds two agents' sessions, a filter beside the range,
   and, with every agent's, a By agent section with each one's share, the
   Sessions table and each usage limit saying whose it is;
@@ -210,12 +212,14 @@ click, as the editor's own hovers are.
 
 **Details.** A row of Sessions, Projects or Accounts opens beneath itself, at
 a click anywhere on it or Enter on its first cell, to its details: a
-session's whole id and folder, each with a Copy, its requests in the range
-with when they began and ended, its accounts and when each began, what it
-processed, every model it went through and its compactions; a project's
-folder, its agents' shares, its accounts and its largest sessions; an
-account's ids, numbers and names, when it was used, its projects and the
-usage limits it reached, with **Show Only This Account**. Several stay open,
+session's agent, whole id and folder, each with a Copy, its requests and
+active time in the range with when they began and ended, its accounts and
+when each began, what it processed, every model it went through and its
+compactions; a project's folder, its sessions, what it processed and its
+share, its agents' shares, its accounts and its largest sessions; an
+account's ids, numbers and names, when it was used, its requests, sessions,
+what it processed and its share, its projects and the usage limits it
+reached, with **Show Only This Account**. Several stay open,
 through updates, sorts and the panel hidden, until closed, **Collapse All**,
 or Escape in one.
 

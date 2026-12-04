@@ -119,6 +119,16 @@ function view(overrides: Partial<PanelView> = {}): PanelView {
 
 const text = (f: PanelFragments) => f.controls + f.status + f.body + f.diagnostics;
 
+/** Words as the page writes them in HTML, each whole, a line free to end only between them: a range's, as since 2026-10-07. */
+const wholeWords = (words: string) =>
+    words
+        .split(' ')
+        .map(word => `<span class="unbroken">${word}</span>`)
+        .join(' ');
+
+/** A time as the page writes it in HTML: its day and its time each whole. */
+const wholeTime = wholeWords;
+
 /** An account's key in `accountsLikeReport`: a Claude account and its organization. */
 const KEY_LIKE = '0f1e2d3c-4b5a-4968-8776-655443322110/a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
 
@@ -256,7 +266,8 @@ function fakeStrip(id: string, initial: string | undefined, keys: string[], rows
     for (let p = 0; p < count; p++) {
         const headers = keys.map(key => {
             const attributes: Record<string, string> = {};
-            return { key, attributes, querySelector: () => ({ dataset: { sortKey: key } }), setAttribute: (name: string, value: string) => (attributes[name] = value) };
+            const text = `${key.charAt(0).toUpperCase()}${key.slice(1)}`;
+            return { key, attributes, querySelector: () => ({ dataset: { sortKey: key }, textContent: text }), setAttribute: (name: string, value: string) => (attributes[name] = value) };
         });
         pages.push({
             classList: { contains: name => name === 'page' },
@@ -325,7 +336,12 @@ function fakeStrip(id: string, initial: string | undefined, keys: string[], rows
     const twists = () => pages.flatMap(page => page.tBodies[0].rows.flatMap(r => ('twist' in r && r.twist ? [r.twist] : [])));
     const strip = {
         id,
-        dataset: { sort: initial, pageRows: String(perPage), rows: String(rows.length) },
+        dataset: { sort: initial, pageRows: String(perPage), rows: String(rows.length), title: undefined as string | undefined },
+        /** Its own attributes, as the script sets them: its name. */
+        attributes: {} as Record<string, string>,
+        setAttribute(name: string, value: string) {
+            this.attributes[name] = value;
+        },
         classList: { contains: (name: string) => name === 'pages' },
         children: pages,
         clientWidth: 600,
@@ -378,17 +394,95 @@ function fakeStrip(id: string, initial: string | undefined, keys: string[], rows
 
 type FakeStrip = ReturnType<typeof fakeStrip>;
 
-/** A list's pager as the page's script sees it; its line counts the times it is written. */
+/** A header's control as focus leaves it: drawn, or not, as a column given way is not; in a header row of `row`'s cells. */
+function fakeHeaderControl(name: string, drawn: boolean, focused: string[]) {
+    const button = {
+        name,
+        getClientRects: () => (drawn ? [{}] : []),
+        focus: (options?: unknown) => focused.push(`${name} ${JSON.stringify(options ?? null)}`),
+        closest: (selector: string) => (selector === 'thead th' ? cell : null),
+    };
+    const cell: { parentElement: { cells: unknown[] } | null; querySelector: () => unknown } = { parentElement: null, querySelector: () => button };
+    return { button, cell };
+}
+
+/** A tip as the tips' script sees one: shown or not, and each place its top was put. */
+function fakeTip() {
+    const classes = new Set<string>();
+    const tops: string[] = [];
+    const tip = {
+        shown: false,
+        tops,
+        isConnected: true,
+        dataset: {} as Record<string, string>,
+        offsetWidth: 200,
+        offsetHeight: 60,
+        firstElementChild: { scrollTop: 0, style: { maxHeight: '' } },
+        classList: {
+            remove: (...names: string[]) => names.forEach(name => classes.delete(name)),
+            toggle: (name: string, on: boolean) => void (on ? classes.add(name) : classes.delete(name)),
+        },
+        style: {
+            left: '',
+            setProperty: () => undefined,
+            set top(value: string) {
+                tops.push(value);
+            },
+            get top() {
+                return tops.at(-1) ?? '';
+            },
+        },
+        matches: (selector: string) => selector === ':popover-open' && tip.shown,
+        showPopover: () => void (tip.shown = true),
+        hidePopover: () => void (tip.shown = false),
+    };
+    return tip;
+}
+
+/** Active's (i) as the page's script finds one, in no header: a band's, by its band, or none's; drawn at `top`, and the page's until an update writes it anew. */
+function fakeInfo(name: string, focused: string[], band: string | null = null, top = 400) {
+    const classes = new Set<string>();
+    const info = {
+        name,
+        top,
+        isConnected: true,
+        classes,
+        dataset: { info: 'active' },
+        classList: {
+            add: (...names: string[]) => names.forEach(n => classes.add(n)),
+            remove: (...names: string[]) => names.forEach(n => classes.delete(n)),
+            toggle: (n: string, on: boolean) => void (on ? classes.add(n) : classes.delete(n)),
+        },
+        getAttribute: (attribute: string) => (attribute === 'data-info' ? 'active' : attribute === 'data-band' ? band : null),
+        getClientRects: () => (info.isConnected ? [{}] : []),
+        getBoundingClientRect: () => ({ left: 100, right: 114, top: info.top, bottom: info.top + 14 }),
+        // On no inert page, hidden by nothing.
+        closest: (selector: string) => (selector === 'button' || selector === 'button.info[data-info]' ? info : null),
+        matches: (selector: string) => selector === 'button',
+        focus: () => focused.push(name),
+        scrollIntoView: () => undefined,
+    };
+    return info;
+}
+
+/** A list's pager as the page's script sees it; its line counts the times it is written, and keeps what it was written with. */
 function fakePager(id: string) {
     const attributes: Record<string, Record<string, string>> = { previous: {}, next: {} };
     const output = {
         writes: 0,
         line: '',
+        nodes: [] as (string | { className?: string; textContent?: string })[],
         get textContent() {
             return this.line;
         },
         set textContent(value: string) {
             this.line = value;
+            this.nodes = [value];
+            this.writes++;
+        },
+        replaceChildren(...nodes: (string | { className?: string; textContent?: string })[]) {
+            this.line = nodes.map(n => (typeof n === 'string' ? n : (n.textContent ?? ''))).join('');
+            this.nodes = nodes;
             this.writes++;
         },
     };
@@ -428,6 +522,8 @@ function livePage(
     saved?: unknown,
     /** The sections' headings, the reader's places on the page, in the order shown. */
     anchors: () => unknown[] = () => [],
+    /** What an id, or a selector of all its matches, finds, where a test says: a tip, the (i)s. */
+    more: { byId?: (id: string) => unknown; all?: (selector: string) => unknown[] | undefined } = {},
 ) {
     const html = renderUsagePage('n0nce', "default-src 'none'", fragments);
     const script = /<script nonce="n0nce">([\s\S]*)<\/script>/.exec(html)?.[1];
@@ -453,13 +549,15 @@ function livePage(
         hasFocus: () => true,
         body: { classList: { contains: (name: string) => name === 'vscode-reduce-motion' && motion.vscodeReduced === true } },
         getElementById: (id: string) =>
-            id === 'diagnostics'
+            more.byId?.(id) ??
+            (id === 'diagnostics'
                 ? details.current
                 : id === 'live'
                   ? live
                   : id.startsWith('band-')
                     ? (strips.flatMap(strip => strip.children.flatMap(page => page.tBodies[0].rows)).find(r => 'id' in r && r.id === id) ?? null)
                     : (strips.find(s => s.id === id) ?? {
+                      id,
                       set innerHTML(_html: string) {
                           // The update writes the slots; what it wrote is the new DOM.
                           written.push(id);
@@ -471,25 +569,32 @@ function livePage(
                       // No controls in these slots: the choices are other tests'.
                       querySelector: () => null,
                       querySelectorAll: () => [],
-                  }),
+                  })),
+        // The window's width, which a tip is placed within.
+        documentElement: { clientWidth: 1000, getBoundingClientRect: () => ({ width: 1000 }) },
         querySelectorAll: (selector: string) =>
-            selector === '.pages'
+            more.all?.(selector) ??
+            (selector === '.pages'
                 ? strips
                 : selector.startsWith('#body [data-anchor] h2')
                   ? anchors()
                   : selector === '#body button[data-detail]'
                   ? strips.flatMap(strip => strip.twists())
+                  : selector === '#body tr.detail'
+                  ? strips.flatMap(strip => strip.children.flatMap(page => page.tBodies[0].rows.filter(r => r.classList.contains('detail'))))
                   : selector === '#body [data-collapse]'
                     ? strips.map(strip => collapseOf(strip.id))
-                    : [],
+                    : []),
         createElement: (tag: string) => (tag === 'tr' ? fakeBand() : {}),
         querySelector: (selector: string) => {
             const pager = /^nav\[data-pages="([^"]+)"\]$/.exec(selector);
             // A reader's place no test made is not there, as the DOM finds none.
             const place = /^(\[data-anchor=|button\[data-detail=)/.test(selector);
-            return (
-                found?.(selector) ??
-                (pager
+            // What a test says a selector finds, none included.
+            const hit = found?.(selector);
+            return hit !== undefined
+                ? hit
+                : (pager
                     ? (pagers.find(p => p.dataset.pages === pager[1]) ?? null)
                     : place
                       ? null
@@ -499,8 +604,7 @@ function livePage(
                                 focusedWith.push(options ?? null);
                             },
                             scrollIntoView: (options?: unknown) => scrolledIntoView.push([selector, options ?? null]),
-                        })
-            );
+                        });
         },
         // Kept apart by phase: scrollend does not bubble, so only a listener
         // that captures it hears it from a strip.
@@ -510,6 +614,7 @@ function livePage(
     const timers: (() => void)[] = [];
     const window = {
         origin: ORIGIN,
+        scrollX: 0,
         scrollY: 0,
         innerHeight: 800,
         scrolledTo: [] as number[],
@@ -525,10 +630,23 @@ function livePage(
         addEventListener: (name: string, fn: (e: unknown) => void) => (listeners[`window:${name}`] = fn),
         matchMedia: (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' && motion.systemReduced === true }),
     };
+    // The observers the page makes, which a resize of the panel calls, and what each watches.
+    const resized: (() => void)[] = [];
+    const observed: unknown[] = [];
     vm.runInNewContext(script, {
         acquireVsCodeApi: () => ({ postMessage: (m: { type: string }) => posted.push(m), getState: () => kept.state, setState: (state: unknown) => (kept.state = state) }),
         document,
         window,
+        // A cell a narrow panel hides says so: { display: 'none' }.
+        getComputedStyle: (element: { display?: string }) => ({ display: element.display ?? 'table-cell' }),
+        ResizeObserver: class {
+            constructor(fn: () => void) {
+                resized.push(fn);
+            }
+            observe(target: unknown) {
+                observed.push(target);
+            }
+        },
         // A frame at once, as if it had come: no frame is left waiting, so 0, as none.
         requestAnimationFrame: (fn: () => void) => (fn(), 0),
         Intl,
@@ -549,6 +667,9 @@ function livePage(
         collapseOf,
         /** Run what the page left for later: Copied going back to Copy, say. */
         elapse: () => timers.splice(0).forEach(fn => fn()),
+        /** The panel resized: what the page observes is told. */
+        resize: () => resized.forEach(fn => fn()),
+        observed,
         /** A key pressed where focus is: keydown, which bubbles. */
         press: (key: string) => {
             let stopped = false;
@@ -570,6 +691,8 @@ function livePage(
         rest: (strip: FakeStrip) => listeners['scrollend capture']?.({ target: strip }),
         /** Focus landing on `target`: focusin, which bubbles. */
         focusIn: (target: unknown) => listeners.focusin?.({ target }),
+        /** Focus leaving `target` for `relatedTarget`, or for nothing: focusout, which bubbles. */
+        focusOut: (target: unknown, relatedTarget: unknown = null) => listeners.focusout?.({ target, relatedTarget }),
         update: (next: PanelFragments, newStrips: FakeStrip[]) => {
             nextStrips = newStrips;
             listeners['window:message']({ origin: ORIGIN, data: { type: 'data', fragments: next } });
@@ -866,7 +989,8 @@ suite('usage page', () => {
         assert.ok(readOnly.includes('Reload the window to run that version here, or update LLM Tokenizer if it is not installed.'));
         assert.ok(readOnly.includes('<button type="button" data-action="reloadWindow">Reload Window</button>'));
         assert.ok(!text(renderFragments(view())).includes('reloadWindow'));
-        assert.ok(text(renderFragments(view({ historyDisabled: true }))).includes('CLAUDE_CODE_SKIP_PROMPT_HISTORY'));
+        // Free to wrap after its underscores, which a browser does not wrap at.
+        assert.ok(text(renderFragments(view({ historyDisabled: true }))).includes('CLAUDE_<wbr>CODE_<wbr>SKIP_<wbr>PROMPT_<wbr>HISTORY is set'));
 
         const nothing = report({ totals: emptyTotals(), days: [], models: [], kinds: [], efforts: [], projects: [], sessions: [] });
         assert.ok(text(renderFragments(view({ report: { ...nothing, coverage: { ...nothing.coverage, requests: 0 } } }))).includes('No requests have been read yet'));
@@ -936,7 +1060,7 @@ suite('usage page', () => {
         // The hero, the days, the projects and the sessions: each only what was read so far.
         assert.ok(all.includes('class="hero-value">≥1.3K<'), 'the hero');
         assert.ok(all.includes('2026-10-09: ≥1,278 processed'), 'a day');
-        assert.strictEqual((reading.body.match(/<td class="num">≥1,278<\/td>/g) ?? []).length, 2, 'a project and a session');
+        assert.strictEqual((reading.body.match(/<td class="num" data-gone="1[89]">≥1,278<\/td>/g) ?? []).length, 2, 'a project and a session');
         assert.ok(reading.status.includes('<button type="button" data-action="refresh" aria-disabled="true">Reading…</button>'));
         // Apart from the choices: a pass that reads never rebuilds the range, the scope or the account under a choice in progress.
         assert.strictEqual(reading.controls, renderFragments(view()).controls);
@@ -1025,7 +1149,7 @@ suite('usage page', () => {
                 }),
             }),
         ).body;
-        assert.ok(body.includes('<td class="num">19.4%</td>'), 'the share rounded up');
+        assert.ok(body.includes('<td class="num" data-gone="30">19.4%</td>'), 'the share rounded up');
         assert.ok(body.includes('99% of output was thinking'), 'the thinking share rounded up');
     });
 
@@ -1367,9 +1491,28 @@ suite('usage page', () => {
         assert.strictEqual((body.match(/data-sort-key="active"/g) ?? []).length, 3);
         assert.strictEqual((body.match(/<table class="page opens" inert>/g) ?? []).length, 2, 'a page out of view can be reached as rendered');
         assert.strictEqual((body.match(/<tr data-k-started/g) ?? []).length, 23);
-        assert.ok(body.includes('<div class="pages" id="sessions" role="region" aria-label="Sessions" data-rows="23" data-page-rows="10" data-sort="processed" data-ascending="false">'));
+        assert.ok(
+            body.includes(
+                '<div class="pages" id="sessions" role="region" aria-label="Sessions, sorted by Processed, descending" data-title="Sessions" data-rows="23" data-page-rows="10" data-sort="processed" data-ascending="false">',
+            ),
+        );
         assert.ok(body.includes('<nav class="pager" data-pages="sessions" aria-label="Sessions, by page">'));
-        assert.ok(body.includes('<output aria-live="polite">1–10 of 23</output>'));
+        // Its range as wide on every page as on its last, which it holds unseen, so that a page turned moves neither its buttons nor the list; its first and last each whole.
+        assert.ok(
+            body.includes(
+                '<span class="range"><output aria-live="polite"><span class="unbroken">1–10</span> <span class="unbroken">of 23</span></output><span class="widest" aria-hidden="true"><span class="unbroken">21–23</span> <span class="unbroken">of 23</span></span></span>',
+            ),
+            body,
+        );
+        // The last page's, a whole one where the rows end a page.
+        for (const [rows, widest] of [
+            [20, '11–20</span> <span class="unbroken">of 20'],
+            [100, '91–100</span> <span class="unbroken">of 100'],
+            [1_000, '991–1,000</span> <span class="unbroken">of 1,000'],
+        ] as const) {
+            const list = renderFragments(view({ report: report({ sessions: manySessions(rows) }) })).body;
+            assert.ok(list.includes(`<span class="widest" aria-hidden="true"><span class="unbroken">${widest}</span></span>`), String(rows));
+        }
         assert.ok(/data-page="previous"[^>]*aria-disabled="true"/.test(body) && !/data-page="next"[^>]*aria-disabled/.test(body));
         // Ten or fewer: one page, and no pager.
         const few = renderFragments(view({ report: report({ sessions: manySessions(10) }) })).body;
@@ -1381,13 +1524,13 @@ suite('usage page', () => {
     test('Usage limits reached lists the newest first, a page at a time', () => {
         const windows = Array.from({ length: 12 }, (_, i) => ({ provider: 'claude-code' as const, account: 'none', limitType: 'five_hour', resetsAt: null, hits: 1, firstTs: Date.UTC(2026, 9, 9, i), date: '2026-10-09' }));
         const body = renderFragments(view({ report: report({ limitWindows: windows }) })).body;
-        const newest = body.indexOf('refused from 2026-10-09 11:00');
-        const oldest = body.indexOf('refused from 2026-10-09 00:00');
+        const newest = body.indexOf(`refused from ${wholeTime('2026-10-09 11:00')}`);
+        const oldest = body.indexOf(`refused from ${wholeTime('2026-10-09 00:00')}`);
         assert.ok(newest !== -1 && oldest !== -1 && newest < oldest, 'not the newest first');
         assert.strictEqual((body.match(/<ul class="page plain-list"/g) ?? []).length, 2);
         assert.ok(body.includes('<ul class="page plain-list" inert>'));
         assert.ok(body.includes('<nav class="pager" data-pages="limits" aria-label="Usage limits reached, by page">'));
-        assert.ok(body.includes('<output aria-live="polite">1–10 of 12</output>'));
+        assert.ok(body.includes('<output aria-live="polite"><span class="unbroken">1–10</span> <span class="unbroken">of 12</span></output><span class="widest" aria-hidden="true"><span class="unbroken">11–12</span> <span class="unbroken">of 12</span></span>'));
     });
 
     test('the pager turns a list a page at a time, says which rows are in view, and stops at either end', () => {
@@ -1397,6 +1540,8 @@ suite('usage page', () => {
         const page = livePage(renderFragments(view()), [sessions], [pager]);
         const state = () => [pager.output.textContent, pager.disabled('previous'), pager.disabled('next'), sessions.reachable()];
         assert.deepStrictEqual(state(), ['1–10 of 23', 'true', 'false', [0]]);
+        // Its first and last whole, and of what count, as the host writes them.
+        assert.deepStrictEqual(JSON.parse(JSON.stringify(pager.output.nodes)), [{ className: 'unbroken', textContent: '1–10' }, ' ', { className: 'unbroken', textContent: 'of 23' }]);
         page.click(pager.button('previous'));
         assert.deepStrictEqual(sessions.glides, [], 'turned back from the first page');
 
@@ -1575,23 +1720,83 @@ suite('usage page', () => {
         );
     });
 
-    test("in a narrow panel only a project's name is cut, its title whole; every figure wraps", () => {
+    test("in a narrow panel no word or figure is broken across lines: a list gives up the columns it can do without, the least needed first, their values in each row's details; a name is cut, its title whole", () => {
         const fragments = renderFragments(view({ report: report({ sessions: manySessions(12) }) }));
         const html = renderUsagePage('n0nce', "default-src 'none'", fragments);
+        // Headers and figures stay whole, a session's start wraps at its space alone, and a name is cut.
+        assert.ok(!/table\.page[^{]*\{[^}]*overflow-wrap: anywhere/.test(html), 'a word or a figure broken anywhere');
+        assert.ok(html.includes('table.page th button, table.page td.num, .unbroken { white-space: nowrap; }'));
         assert.ok(html.includes('table.page :is(td, th).label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }'));
-        assert.ok(html.includes('table.page :is(td, tbody th), table.page th button { overflow-wrap: anywhere; }'));
-        assert.ok(!/table\.page :is\(td, tbody th\),[^{]*\{[^}]*nowrap/.test(html), 'a figure can be cut');
-        // A session's start, its row's header and the button that opens it, wraps as the cell it was did.
-        assert.ok(html.includes('table.page tbody th:not(.label) button.twist { white-space: normal; }'));
-        assert.ok(fragments.body.includes('<th scope="row" class="opener"><button type="button" class="twist"'), 'a session row header is no label');
-        // The project's cell is the one cut, and its title holds the whole name: a session's, and a project's row header.
-        assert.ok(fragments.body.includes(`<td class="label"><span title="${'p0'}">p0</span></td>`));
-        assert.strictEqual((fragments.body.match(/<td class="label">/g) ?? []).length, 12, "every session's project cell");
+        // Each list measures its own width, and a column gives way below what it, the columns that stay longer and the label at its narrowest take.
+        assert.ok(html.includes('    container: list / inline-size;\n'));
+        // Every list's, each agent's count's: Sessions' with two agents and with one, Projects', Accounts' with two agents and with one.
+        const thresholds = [60, 52.5, 51.5, 45, 44, 41.5, 37.5, 35.5, 34, 30, 29.5, 28, 27, 24, 19, 18];
+        for (const em of thresholds) {
+            assert.ok(html.includes(`@container list (width < ${em}em) { table.page [data-gone="${em}"] { display: none; } }`), String(em));
+        }
+        assert.strictEqual((html.match(/@container list \(width < [0-9.]+em\) \{ table\.page \[data-gone=/g) ?? []).length, thresholds.length, 'a rule no list needs');
+        // This history's one agent: the sessions' compactions first, then their requests, their active time, their project, and what they processed last of all.
+        assert.ok(fragments.body.includes('<col data-gone="52.5" style="width: 8.5em">') && fragments.body.includes('<col data-gone="44" style="width: 6.5em">'));
+        assert.ok(fragments.body.includes('<th class="num" data-gone="52.5" aria-sort="none"><button type="button" data-sort-key="compactions">Compactions</button></th>'));
+        assert.strictEqual((fragments.body.match(/<td class="num" data-gone="52.5">/g) ?? []).length, 12, "every session's compactions");
+        // A long-lived session's hundreds of hours in a long range fit their column.
+        assert.ok(fragments.body.includes('<col data-gone="37.5" style="width: 7.5em">'), "active time's column");
+        assert.strictEqual((fragments.body.match(/<td class="num" data-gone="37.5">/g) ?? []).length, 12, "every session's active time");
+        // A session's start, sized for the widest a UI font writes, wraps at its space, its time under its day, below what the columns that stay longest take.
+        const wraps = '@container list (width < 30em) { table.page col[data-wraps="30"] { width: var(--wrapped) !important; } table.page [data-wraps="30"] button.twist { white-space: normal; } }';
+        assert.ok(html.includes(wraps));
+        // Once the project too has given way, the start takes what what it processed leaves, and wraps only where that is too little: after the rule above, which it wins against.
+        const widens = '@container list (width < 27em) { table.page col[data-wraps="30"] { width: auto !important; } }';
+        assert.ok(html.indexOf(widens) > html.indexOf(wraps) && html.indexOf(wraps) >= 0, 'the start beside what it processed alone');
+        assert.strictEqual(html.split(widens).length, 2, 'once');
+        assert.ok(fragments.body.includes('<col data-wraps="30" style="width: 12em; --wrapped: 9em">'));
+        assert.ok(fragments.body.includes('<span class="unbroken">2026-10-09</span> <span class="unbroken">10:00</span>'));
+        // What it processed stays longest: it gives way only where it and the start, wrapped, no longer fit, the start alone then, and in a project's list beside the name at its narrowest.
+        assert.ok(fragments.body.includes('<col data-gone="19" style="width: 10em">') && fragments.body.includes('<col data-gone="18" style="width: 10em">'), 'what it processed');
+        assert.strictEqual((fragments.body.match(/<td class="num" data-gone="19">/g) ?? []).length, 12, "every session's figure");
+        assert.ok(!/<th scope="row" class="opener[^"]*" data-gone=/.test(fragments.body), 'what opens a row gives way');
+        // An account's name keeps its line: its badge and Name… wrap beneath it.
+        assert.ok(html.includes('.account-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }'));
+        // The project's cell is cut, its title holds the whole name, and it gives way last: its details name it.
+        assert.ok(fragments.body.includes(`<td class="label" data-gone="27"><span title="${'p0'}">p0</span></td>`) && fragments.body.includes('<col data-gone="27">'));
+        assert.strictEqual((fragments.body.match(/<td class="label" data-gone="27">/g) ?? []).length, 12, "every session's project cell");
         assert.ok(/<th scope="row" class="opener label"><button type="button" class="twist" data-detail="dp[0-9a-f]{12}" aria-expanded="false"><span title="/.test(fragments.body), 'the project row');
-        // Each list's strip is named, so that one with nothing focusable in it is named when Tab reaches it.
-        for (const [id, name] of [['sessions', 'Sessions'], ['projects', 'Projects'], ['limits', 'Usage limits reached']]) {
+        // Each list's strip is named, so that one with nothing focusable in it is named when Tab reaches it, with the sort it shows: a narrow panel may hide the column.
+        for (const [id, name] of [
+            ['sessions', 'Sessions, sorted by Processed, descending" data-title="Sessions'],
+            ['projects', 'Projects, sorted by Processed, descending" data-title="Projects'],
+            ['limits', 'Usage limits reached" data-title="Usage limits reached'],
+        ]) {
             assert.ok(fragments.body.includes(`<div class="pages" id="${id}" role="region" aria-label="${name}"`), id);
         }
+        // A focused row's ring is the row's own, whichever of its cells show; an item's figure goes under its words, at the right, rather than past the edge.
+        assert.ok(html.includes('table.opens tr:has(button.twist:focus-visible) { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }'));
+        assert.ok(!/:last-child \{ box-shadow: inset -1px/.test(html), 'a ring drawn on a cell a narrow panel may hide');
+        assert.ok(html.includes('.plain-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; padding: 2px 0; }\n.plain-list li > :last-child { margin-left: auto; }'));
+        // A word wider than its line, an address, a file's name or a host's, breaks: in a band's facts, Diagnostics', an item's words, a banner, an empty range's why, and the line beside Refresh. Its dates and figures, in their spans, do not.
+        assert.ok(html.includes('.band .facts dd, #diagnostics .facts dd, .plain-list li > :first-child, .banner, .empty-state p, #status .muted { min-width: 0; overflow-wrap: anywhere; }'));
+        // The window's scrollbar keeps its room, so a band that makes the page longer or shorter than the window never moves the lists' width.
+        assert.ok(html.includes('html { scrollbar-gutter: stable; }'));
+        // Diagnostics' facts each beneath its name in a narrow panel, as a band's are, and a time zone wraps after its slashes.
+        assert.ok(html.includes('#diagnostics { container-type: inline-size; }\n@container (max-width: 460px) {\n    #diagnostics .facts { grid-template-columns: minmax(0, 1fr); }'));
+        // A list's pager and Collapse All go beneath its heading, at the right, each whole.
+        assert.ok(html.includes('.section-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 12px; margin: 0 0 12px; }'));
+        assert.ok(html.includes('.section-head > .pager, .head-tools { margin-left: auto; }\n.collapse-all { white-space: nowrap; }'));
+        // Its line in the middle of the cell, which the widest may make two lines tall.
+        assert.ok(html.includes('.pager .range { display: inline-grid; }\n.pager .range > * { grid-area: 1 / 1; align-self: center; text-align: center; }\n.pager .range .widest { visibility: hidden; }'));
+        assert.ok(html.includes('.head-tools { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px 10px; }'));
+        // The controls: a group's buttons wrap as wholes, each label on one line, each line from the group's edge and a line apart, and the account filter is no wider than the panel, a long name cut with an ellipsis.
+        assert.ok(html.includes('.segmented { display: inline-flex; flex-wrap: wrap; row-gap: 4px; max-width: 100%; padding-left: 1px; }'));
+        // Each line's ends rounded, as the group's are, the page's script marking them.
+        assert.ok(
+            html.includes(
+                '.segmented button { border-radius: 0; margin-left: -1px; white-space: nowrap; }\n' +
+                    '/* A group\'s ends rounded, and, wrapped in a narrow panel, each line\'s ends, which the page\'s script marks: no selector finds them. */\n' +
+                    '.segmented button:first-child, .segmented button.line-start { border-top-left-radius: 3px; border-bottom-left-radius: 3px; }\n' +
+                    '.segmented button:last-child, .segmented button.line-end { border-top-right-radius: 3px; border-bottom-right-radius: 3px; }\n',
+            ),
+        );
+        assert.ok(html.includes('    min-width: 0;\n    max-width: min(22em, 100%);\n    text-overflow: ellipsis;'));
     });
 
     test('a sort orders every row on every page, and shows the new order from its first page', () => {
@@ -1672,7 +1877,7 @@ suite('usage page', () => {
         const project = { ...report().projects[0], totals: totals(1_000), models: models([500, ...Array.from({ length: 9 }, () => 50)]) };
         const v = view({ report: report({ sessions: [session], projects: [project] }), modelLabel: id => (id === HOSTILE ? HOSTILE : id.toUpperCase()) });
         const body = renderFragments(v).body;
-        assert.ok(body.includes('<td class="num">1,000</td>') && !body.includes('CLAUDE-MODEL-1'), body);
+        assert.ok(body.includes('<td class="num" data-gone="19">1,000</td>') && !body.includes('CLAUDE-MODEL-1'), body);
         // 99.6% is not all of it, and a transcript's model id is escaped.
         const sessionBand = bandOf(v, 's', `claude-code\u0000${session.sessionId}`);
         assert.ok(sessionBand.includes('>&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp; (1m)</div>') && sessionBand.includes('>99%</div>') && sessionBand.includes('>0.4%</div>'), sessionBand);
@@ -1732,7 +1937,7 @@ suite('usage page', () => {
         const id = detailId('a', KEY_A);
         assert.ok(details.includes(`<span class="id">${ID_A}</span><button type="button" class="copy" data-band="${id}" data-detail-action="copy-account" data-copy="${ID_A}" aria-label="Copy account ID">Copy</button>`), details);
         assert.ok(details.includes(`${HOSTILE_ESCAPED} · <span class="id">a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d</span>`), details);
-        assert.ok(details.includes('2026-10-01 09:00 to 2026-10-09 11:00, over the whole history') && details.includes('Claude Code is signed in to it now'), details);
+        assert.ok(details.includes(`${wholeTime('2026-10-01 09:00')} to ${wholeTime('2026-10-09 11:00')}, over the whole history`) && details.includes('Claude Code is signed in to it now'), details);
         // The sessions that record none say why, among the reasons the Claude app.
         assert.ok(bandOf(view({ report: accountsReport() }), 'a', 'none').includes('those run from the Claude app, whose Claude Code records none (as of version 2.1.331)'));
         // A button to name each recorded account, by its agent, its id, its row's key and its name; none for the sessions that record none.
@@ -1965,7 +2170,7 @@ suite('usage page', () => {
             ],
         });
         const fragments = renderFragments(view({ report: both }));
-        assert.ok(bandOf(view({ report: both }), 's', `claude-code\u0000${both.sessions[0].sessionId}`).includes('<dt>Account</dt><dd>Account 2 from 2026-10-09 10:00</dd>'), 'the session');
+        assert.ok(bandOf(view({ report: both }), 's', `claude-code\u0000${both.sessions[0].sessionId}`).includes(`<dt>Account</dt><dd>Account 2 from ${wholeTime('2026-10-09 10:00')}</dd>`), 'the session');
         assert.ok(fragments.body.includes('<li><span>Account 2: five hour limit, 2 requests refused from'));
         assert.ok(fragments.body.includes(`<li><span>a@example.com (${HOSTILE_ESCAPED}): five hour limit, 1 request refused`));
         assert.ok(fragments.tips.includes('Each for its whole account, whichever project hit them'));
@@ -1976,7 +2181,7 @@ suite('usage page', () => {
         const resumed = renderFragments(view({ report: twice }));
         assert.ok(
             bandOf(view({ report: twice }), 's', `claude-code\u0000${both.sessions[0].sessionId}`).includes(
-                `<dt>Accounts</dt><dd>a@example.com (${HOSTILE_ESCAPED}) from 2026-10-09 10:00, then Account 2 from 2026-10-09 11:00</dd>`,
+                `<dt>Accounts</dt><dd>a@example.com (${HOSTILE_ESCAPED}) from ${wholeTime('2026-10-09 10:00')}, then Account 2 from ${wholeTime('2026-10-09 11:00')}</dd>`,
             ),
             'the session resumed',
         );
@@ -2032,7 +2237,7 @@ suite('usage page', () => {
         assert.ok(fragments.body.includes(`<div class="head-title"><h2>Usage limits reached</h2>${info('limits', 'Usage limits reached')}`));
         assert.ok(fragments.body.includes(`<div class="head-title"><h2>Accounts</h2>${info('accounts', 'Accounts')}`));
         // Active's, after its sort button, on each of the three pages, one tip for them all.
-        const active = `<th class="num" aria-label="Active" aria-sort="none"><span class="th-in"><button type="button" data-sort-key="active">Active</button>${info('active', 'Active')}`;
+        const active = `<th class="num" data-gone="37.5" aria-label="Active" aria-sort="none"><span class="th-in"><button type="button" data-sort-key="active">Active</button>${info('active', 'Active')}`;
         assert.strictEqual(fragments.body.split(active).length - 1, 3);
         for (const key of ['processed', 'limits', 'accounts', 'active', 'not-recorded']) {
             assert.strictEqual(fragments.tips.split(`id="tip-${key}"`).length - 1, 1, key);
@@ -2063,6 +2268,14 @@ suite('usage page', () => {
         const two = renderFragments(view({ report: both })).body;
         assert.ok(two.includes('<li><span>Account 2: five hour limit, 2 requests refused'), two);
         assert.ok(two.includes('<li><span>five hour limit, 1 request refused'), two);
+    });
+
+    test('a time zone may wrap after its slashes, in Diagnostics and under By day: a browser wraps none of its name by itself', () => {
+        const fragments = renderFragments(view({ zone: 'America/North_Dakota/New_Salem' }));
+        assert.ok(fragments.diagnostics.includes('<dt>Time zone</dt><dd>America/<wbr>North_Dakota/<wbr>New_Salem</dd>'), fragments.diagnostics);
+        assert.ok(fragments.body.includes('<p class="note">Days in America/<wbr>North_Dakota/<wbr>New_Salem.'), fragments.body);
+        // Escaped as any text the page did not write.
+        assert.ok(renderFragments(view({ zone: 'A/<b>' })).diagnostics.includes('<dd>A/<wbr>&lt;b&gt;</dd>'));
     });
 
     test('the diagnostics say which configuration file names the accounts, or that none does', () => {
@@ -2117,12 +2330,13 @@ suite('usage page', () => {
         assert.ok(body.includes('<button type="button" data-sort-key="active">Active</button>'));
         assert.ok(body.includes('data-k-active="20000"') && body.includes('data-k-active="7520000"'));
         // Under a minute is said so, never 0 min.
-        assert.ok(body.includes('<td class="num">&lt; 1 min</td>') && !body.includes('>0 min<'));
-        assert.ok(body.includes('<td class="num">2 h 5 min</td>'));
+        assert.ok(body.includes('<td class="num" data-gone="37.5">&lt; 1 min</td>') && !body.includes('>0 min<'));
+        assert.ok(body.includes('<td class="num" data-gone="37.5">2 h 5 min</td>'));
         // Its first and last request in the range, in its details.
         assert.ok(
             bandOf(view({ report: report({ sessions: [quick, long] }) }), 's', 'claude-code\u0000long').includes(
-                '<dt>Requests</dt><dd>3 in 7 days, 2026-10-09 10:00 to 2026-10-09 11:00 · active 2 h 5 min</dd>',
+                // With Active's (i): the column's, which a narrow panel gives up, and its own words with it; its band's, found there again after an update.
+                `<dt>Requests</dt><dd>3 ${wholeWords('in 7 days')}, ${wholeTime('2026-10-09 10:00')} to ${wholeTime('2026-10-09 11:00')} · active <span class="unbroken">2 h 5 min</span><button type="button" class="info" data-info="active" data-band="${detailId('s', 'claude-code\u0000long')}" aria-label="About Active" aria-describedby="tip-active">`,
             ),
         );
         assert.ok(fragments.tips.includes("<b>Active</b> is a session's time between requests in this range, its subagents' included, leaving out every pause of over 15 minutes"));
@@ -2233,7 +2447,7 @@ suite('usage page, the details a row opens to', () => {
         const id = sessionId('claude-code', HOSTILE);
         assert.ok(
             fragments.body.includes(
-                `<th scope="row" class="opener"><button type="button" class="twist" data-detail="${id}" aria-expanded="false">2026-10-09 10:00<span class="sr-only">, ${HOSTILE_ESCAPED}</span></button></th>`,
+                `<th scope="row" class="opener" data-wraps="30"><button type="button" class="twist" data-detail="${id}" aria-expanded="false"><span class="unbroken">2026-10-09</span> <span class="unbroken">10:00</span><span class="sr-only">, ${HOSTILE_ESCAPED}</span></button></th>`,
             ),
             fragments.body,
         );
@@ -2269,13 +2483,13 @@ suite('usage page, the details a row opens to', () => {
         assert.ok(band.startsWith(`<div class="band" role="group" aria-label="Session 2026-10-09 10:00, ${HOSTILE_ESCAPED}: details">`), band);
         assert.ok(band.includes(`<dt>Session</dt><dd>Claude Code · <span class="id">${HOSTILE_ESCAPED}</span><button type="button" class="copy" data-band="${id}" data-detail-action="copy-session" data-copy="${HOSTILE_ESCAPED}" aria-label="Copy session ID">Copy</button></dd>`), band);
         assert.ok(band.includes(`<dt>Folder</dt><dd><span class="path">/repo/${HOSTILE_ESCAPED}</span><button type="button" class="copy" data-band="${id}" data-detail-action="copy-path"`), band);
-        assert.ok(band.includes('<h3>Processed in 7 days</h3>') && band.includes('<h3>Models</h3>') && band.includes('<h3>Compactions in 7 days</h3>'), band);
+        assert.ok(band.includes(`<h3>${wholeWords('Processed in 7 days')}</h3>`) && band.includes('<h3><span class="unbroken">Models</span></h3>') && band.includes(`<h3>${wholeWords('Compactions in 7 days')}</h3>`), band);
         // Its compaction's trigger is a record's text too.
         assert.ok(band.includes(`· ${HOSTILE_ESCAPED}</span><span class="reason">160,000 → 12,000</span>`), band);
         assert.ok(!band.includes('<img') && !band.includes('onerror=alert(1)>'));
         // While the history is read, its figures are lower bounds, as the page's are.
         const reading = renderDetails({ ...v, reading: { by: 'this window' }, open: [id] })[id] ?? '';
-        assert.ok(reading.includes('<dt>Requests</dt><dd>≥3 in 7 days'), reading);
+        assert.ok(reading.includes(`<dt>Requests</dt><dd>≥3 ${wholeWords('in 7 days')}`) && reading.includes(`<dt>Processed</dt><dd>≥1,278 ${wholeWords('in 7 days')}</dd>`), reading);
     });
 
     test("an account's details offer Show Only where the page offers the account filter, whose choice it makes, and nowhere else", () => {
@@ -2314,6 +2528,43 @@ suite('usage page, the details a row opens to', () => {
         const alone = { ...project, agents: [{ provider: 'codex' as const, processed: 1_278 }] };
         const one = renderDetails({ ...view({ report: report({ projects: [alone], sessions }) }), open: [id] })[id] ?? '';
         assert.ok(one.includes('<dt>Folder</dt>') && !one.includes('<dt>Agents</dt>'), one);
+    });
+
+    test("each column a narrow panel's list gives up is in its row's details: what each row processed, a project's sessions and share, an account's agent, requests, sessions and share", () => {
+        // A project's sessions beside its requests, what it processed as its Processed column writes it, and its share of the total as its Share column does.
+        const small = { ...report().projects[0], sessions: 7, totals: totals(10) };
+        const project = bandOf(view({ report: report({ projects: [small] }) }), 'p', small.projectKey);
+        const span = `${wholeTime('2026-10-09 10:00')} to ${wholeTime('2026-10-09 11:00')}`;
+        assert.ok(
+            project.includes(`<dt>Requests</dt><dd>3 ${wholeWords('in 7 days')}, ${span} · 7 sessions</dd><dt>Processed</dt><dd>10 ${wholeWords('in 7 days')}</dd><dt>Share</dt><dd>0.7% of the total processed ${wholeWords('in 7 days')}</dd>`),
+            project,
+        );
+        // An account's, the same.
+        const account = bandOf(view({ report: accountsLikeReport() }), 'a', 'none');
+        assert.ok(
+            account.includes(`<dt>Requests</dt><dd>3 ${wholeWords('in 7 days')}, ${span} · 1 session</dd><dt>Processed</dt><dd>10 ${wholeWords('in 7 days')}</dd><dt>Share</dt><dd>0.7% of the total processed ${wholeWords('in 7 days')}</dd>`),
+            account,
+        );
+        // A session's beside its requests, a lower bound marked as its column marks one.
+        const partial = { ...report().sessions[0], totals: totals(98_765, true) };
+        const session = bandOf(view({ report: report({ sessions: [partial] }) }), 's', `${partial.provider}\u0000${partial.sessionId}`);
+        assert.ok(session.includes(`<dt>Processed</dt><dd>≥98,765 ${wholeWords('in 7 days')}</dd>`), session);
+        // Since a day: that day whole, in a fact or a heading, as a time is.
+        const since = bandOf(view({ range: 'coverage', report: report({ range: 'coverage', from: '2026-10-07', projects: [small] }) }), 'p', small.projectKey);
+        for (const whole of [`3 ${wholeWords('since 2026-10-07')},`, `<dd>10 ${wholeWords('since 2026-10-07')}</dd>`, `processed ${wholeWords('since 2026-10-07')}</dd>`, `<h3>${wholeWords('Processed since 2026-10-07')}</h3>`]) {
+            assert.ok(since.includes(whole), whole);
+        }
+        assert.ok(!since.includes('since 2026'), 'a day a line may end within');
+        // One agent's accounts listed: no Agent column, and no Agent in their details.
+        assert.ok(!account.includes('<dt>Agent</dt>'), account);
+        // Two agents': whose each is, first, as its Agent column says.
+        const codexNone = { key: 'codex:none', provider: 'codex' as const, owner: null, sessions: 2, totals: totals(10), models: [], projects: [], projectTotals: [] };
+        const both = view({ report: accountsLikeReport({ accounts: [...accountsLikeReport().accounts, codexNone] }) });
+        assert.ok(bandOf(both, 'a', 'codex:none').includes('<dl class="facts"><dt>Agent</dt><dd>Codex</dd><dt>Why no account</dt>'), bandOf(both, 'a', 'codex:none'));
+        assert.ok(bandOf(both, 'a', KEY_LIKE).includes('<dl class="facts"><dt>Agent</dt><dd>Claude Code</dd><dt>Account</dt>'), bandOf(both, 'a', KEY_LIKE));
+        // A total of nothing has no share, as the column writes none.
+        const nothing = report({ totals: totals(0), projects: [{ ...small, totals: totals(0) }] });
+        assert.ok(!bandOf(view({ report: nothing }), 'p', small.projectKey).includes('<dt>Share</dt>'));
     });
 
     test("Codex's threads that record none say why, in their own words, with no id and no Name…", () => {
@@ -2361,6 +2612,215 @@ suite('usage page, rows that open', () => {
         assert.deepStrictEqual(opened(page), [[zero.dataset.detail], [zero.dataset.detail, one.dataset.detail], [one.dataset.detail]]);
         // And kept, for when the page comes back.
         assert.deepStrictEqual(JSON.parse(JSON.stringify(page.kept()?.opened)), [one.dataset.detail]);
+    });
+
+    test("a band spans the columns its row shows: one a narrow panel hides is not spanned, and a resize fits it again", () => {
+        const list = strip();
+        const [zero, one] = list.twists();
+        const page = livePage({ ...renderFragments(view()), details: { [zero.dataset.detail]: '<div class="band">zero</div>' } }, [list]);
+        page.click(zero);
+        const band = page.document.getElementById(`band-${zero.dataset.detail}`) as FakeBand;
+        const row = band.previousElementSibling as FakeRow;
+        assert.strictEqual(band.cells[0].colSpan, 2);
+        // The panel narrows: a column gives way, and the band with it.
+        (row.cells[1] as { display?: string }).display = 'none';
+        page.resize();
+        assert.strictEqual(band.cells[0].colSpan, 1, 'a band spanning a column the row does not show');
+        // Opened while it is hidden, another spans what shows.
+        const other = list.twists()[1];
+        ((other.closest('tr') as FakeRow).cells[1] as { display?: string }).display = 'none';
+        page.click(one);
+        assert.strictEqual((page.document.getElementById(`band-${one.dataset.detail}`) as FakeBand).cells[0].colSpan, 1);
+        // Wider again: back across the row.
+        delete (row.cells[1] as { display?: string }).display;
+        page.resize();
+        assert.strictEqual(band.cells[0].colSpan, 2);
+    });
+
+    test("focus on a header's control a narrowed panel hides goes to the nearest one its row still shows, the one before first; focus a reader moves stays where it went", () => {
+        const page = livePage(renderFragments(view()), [strip()]);
+        const focused: string[] = [];
+        const [first, before, gone, after] = [
+            fakeHeaderControl('first', true, focused),
+            fakeHeaderControl('before', false, focused),
+            fakeHeaderControl('gone', false, focused),
+            fakeHeaderControl('after', true, focused),
+        ];
+        const cells = [first.cell, before.cell, gone.cell, after.cell];
+        cells.forEach(cell => (cell.parentElement = { cells }));
+        page.focusOut(gone.button);
+        assert.deepStrictEqual(focused, ['first {"preventScroll":true}'], 'not the nearest shown before it');
+        // None shown before it: the nearest after.
+        first.button.getClientRects = () => [];
+        page.focusOut(gone.button);
+        assert.deepStrictEqual(focused.at(-1), 'after {"preventScroll":true}');
+        // Focus the reader moved, to another control, or out of the window from one still drawn: left alone, though one is shown to take it.
+        first.button.getClientRects = () => [{}];
+        page.focusOut(gone.button, after.button);
+        page.focusOut(after.button);
+        assert.strictEqual(focused.length, 2);
+    });
+
+    test("a band's (i) is found again in its band, which an update writes anew: its tip and focus stay there, and close with its band gone", () => {
+        const focused: string[] = [];
+        const tip = fakeTip();
+        // Active's (i)s, in the document's order: the column's header's, then two bands'.
+        let infos: ReturnType<typeof fakeInfo>[] = [];
+        const inBand = /^button(?:\.info)?\[data-info="active"\]\[data-band="([^"]+)"\]$/;
+        const page = livePage(
+            renderFragments(view()),
+            [],
+            [],
+            {},
+            selector => {
+                const band = inBand.exec(selector);
+                return band ? (infos.find(i => i.getAttribute('data-band') === band[1]) ?? null) : undefined;
+            },
+            undefined,
+            undefined,
+            { byId: id => (id === 'tip-active' ? tip : undefined), all: selector => (selector === 'button.info[data-info="active"]' ? infos : undefined) },
+        );
+        infos = [fakeInfo('header', focused, null, 100), fakeInfo('first band', focused, 'ds0000000000aa', 300), fakeInfo('second band', focused, 'ds0000000000bb', 500)];
+        // The second band's kept open, and focused.
+        const second = infos[2];
+        page.click(second);
+        page.document.activeElement = second;
+        assert.ok(second.classes.has('is-pinned') && tip.shown);
+        // An update writes every band anew.
+        const anew = (gone: ReturnType<typeof fakeInfo>[]) => {
+            gone.forEach(i => (i.isConnected = false));
+            return gone.map(i => fakeInfo(`${i.name} anew`, focused, i.getAttribute('data-band'), i.top));
+        };
+        infos = anew(infos);
+        page.update(renderFragments(view({ zone: 'UTC' })), []);
+        assert.deepStrictEqual([infos.map(i => i.classes.has('is-pinned')), tip.shown, tip.style.top], [[false, false, true], true, '521px'], 'the tip on another (i) of its key');
+        assert.deepStrictEqual(focused, ['second band anew']);
+        // Its band gone with an update, its session out of the range: the tip closes rather than go to another's.
+        page.document.activeElement = null;
+        infos = anew(infos).slice(0, 2);
+        page.update(renderFragments(view({ zone: 'Europe/Rome' })), []);
+        assert.deepStrictEqual([infos.map(i => i.classes.has('is-pinned')), tip.shown], [[false, false], false]);
+    });
+
+    test("a resize that refits an open band puts a tip open back at its (i), which the refit moved; the panel's width is watched on the controls, whose height no band changes", () => {
+        const list = strip();
+        const [zero] = list.twists();
+        const tip = fakeTip();
+        const info = fakeInfo('in the band', [], zero.dataset.detail, 300);
+        const page = livePage({ ...renderFragments(view()), details: { [zero.dataset.detail]: '<div class="band">zero</div>' } }, [list], [], {}, undefined, undefined, undefined, {
+            byId: id => (id === 'tip-active' ? tip : undefined),
+        });
+        assert.deepStrictEqual(page.observed.map(o => (o as { id?: string }).id), ['controls']);
+        page.click(zero);
+        const band = page.document.getElementById(`band-${zero.dataset.detail}`) as FakeBand;
+        page.click(info);
+        assert.strictEqual(tip.style.top, '321px');
+        // A resize that changes no band leaves the tip where the resize itself put it.
+        const placed = tip.tops.length;
+        page.resize();
+        assert.strictEqual(tip.tops.length, placed);
+        // One that gives a column up refits the band, which moves its (i): the tip goes with it.
+        ((band.previousElementSibling as FakeRow).cells[1] as { display?: string }).display = 'none';
+        info.top = 250;
+        page.resize();
+        assert.deepStrictEqual([band.cells[0].colSpan, tip.style.top], [1, '271px']);
+    });
+
+    test("focus on a header's control whose column an update gives up, or takes out, goes to the nearest one its list's header draws, the one before first, from where its column is now", () => {
+        const focusedOn: string[] = [];
+        type Control = { name: string; getClientRects(): unknown[] };
+        // The header row of the page in view, as an update leaves it: each column's control, drawn or not, in its cell.
+        let row: { cells: { querySelector(): Control }[] } = { cells: [] };
+        const header = (columns: [string, boolean][]) => {
+            const next: typeof row = { cells: [] };
+            next.cells = columns.map(([name, drawn]) => {
+                const cell = {
+                    parentElement: next,
+                    querySelector: (): Control => button,
+                };
+                const button = {
+                    name,
+                    getClientRects: () => (drawn ? [{}] : []),
+                    focus: () => focusedOn.push(name),
+                    closest: (s: string) => (s === 'th' ? cell : null),
+                    getBoundingClientRect: () => ({ top: 100, bottom: 120 }),
+                    scrollIntoView: () => undefined,
+                };
+                return cell;
+            });
+            return next;
+        };
+        const control = (name: string) => row.cells.map(cell => cell.querySelector()).find(button => button.name === name) ?? null;
+        const page = livePage(renderFragments(view()), [], [], {}, selector =>
+            selector === '#sessions > .page:nth-child(1) button[data-sort-key="requests"]' ? control('requests') : selector === '#sessions > .page:nth-child(1) thead tr' ? row : undefined,
+        );
+        // Focus on Requests' sort button, the fourth of its header: Started, Project, Active, Requests, Processed.
+        const before: unknown[] = [{}, {}, {}, null, {}];
+        const th = { parentElement: { cells: before } };
+        before[3] = th;
+        page.document.activeElement = {
+            matches: (s: string) => s === 'button',
+            getAttribute: (name: string) => (name === 'data-sort-key' ? 'requests' : null),
+            closest: (s: string) => (s === '.pages[id]' ? { id: 'sessions' } : s === 'th' ? th : s === 'thead' ? {} : null),
+            getBoundingClientRect: () => ({ top: 100, bottom: 120 }),
+        };
+        // An update gives its column up: the nearest drawn before it.
+        row = header([['started', true], ['project', true], ['active', true], ['requests', false], ['processed', true]]);
+        page.update(renderFragments(view({ zone: 'UTC' })), []);
+        assert.deepStrictEqual(focusedOn, ['active']);
+        // One that brings a second agent's column in before it, and gives it up: from where it is now, Active again, not Project.
+        row = header([['started', true], ['agent', true], ['project', true], ['active', true], ['requests', false], ['processed', true]]);
+        page.update(renderFragments(view({ zone: 'Europe/Rome' })), []);
+        assert.deepStrictEqual(focusedOn.at(-1), 'active');
+        // Its column taken out, as an agent's with the agent: from where it was.
+        row = header([['started', true], ['project', true], ['active', false], ['processed', true]]);
+        page.update(renderFragments(view({ zone: 'UTC' })), []);
+        assert.deepStrictEqual(focusedOn.at(-1), 'project');
+        // Drawn in the update's layout: its own.
+        row = header([['started', true], ['project', true], ['active', true], ['requests', true], ['processed', true]]);
+        page.update(renderFragments(view({ zone: 'Europe/Rome' })), []);
+        assert.deepStrictEqual(focusedOn, ['active', 'active', 'project', 'requests']);
+    });
+
+    test("a group of buttons a narrow panel wraps has each line's ends rounded, marked by the page as its lines change", () => {
+        const button = (top: number) => {
+            const classes = new Set<string>();
+            return {
+                offsetTop: top,
+                classes,
+                classList: { contains: (n: string) => classes.has(n), toggle: (n: string, on: boolean) => void (on ? classes.add(n) : classes.delete(n)) },
+            };
+        };
+        // The range on three lines: Today and 7 days, 30 days alone, then Since.
+        const range = [button(10), button(10), button(40), button(70)];
+        const choices = { querySelectorAll: (s: string) => (s === '.segmented' ? [{ children: range }] : []), querySelector: () => null };
+        const page = livePage(renderFragments(view()), [], [], {}, undefined, undefined, undefined, { byId: id => (id === 'choices' ? choices : undefined) });
+        const marks = () => range.map(b => [...b.classes].sort().join(' '));
+        assert.deepStrictEqual(marks(), ['', 'line-end', 'line-end line-start', 'line-start']);
+        // Wider, on one line, as a resize tells.
+        range.forEach(b => (b.offsetTop = 10));
+        page.resize();
+        assert.deepStrictEqual(marks(), ['', '', '', '']);
+        // An update, which may write the choices' labels again: marked anew.
+        range[3].offsetTop = 40;
+        page.update(renderFragments(view({ zone: 'UTC' })), []);
+        assert.deepStrictEqual(marks(), ['', '', 'line-end', 'line-start']);
+    });
+
+    test("a list's name says its sort, which a narrow panel may hide with its column's header", () => {
+        const rows = Array.from({ length: 3 }, (_, i) => ({ label: `r${i}`, processed: String(i), requests: String(3 - i) }));
+        const list = fakeStrip('sessions', 'processed', ['label', 'processed', 'requests'], rows);
+        list.dataset.title = 'Sessions';
+        const page = livePage(renderFragments(view()), [list]);
+        assert.strictEqual(list.attributes['aria-label'], 'Sessions, sorted by Processed, descending');
+        page.click(list.button('requests'));
+        assert.strictEqual(list.attributes['aria-label'], 'Sessions, sorted by Requests, descending');
+        page.click(list.button('requests'));
+        assert.strictEqual(list.attributes['aria-label'], 'Sessions, sorted by Requests, ascending');
+        // A list with no title of its own keeps its name.
+        const untitled = fakeStrip('projects', 'processed', ['label', 'processed'], rows);
+        livePage(renderFragments(view()), [untitled]);
+        assert.strictEqual(untitled.attributes['aria-label'], undefined);
     });
 
     test('a sort moves each band with its row, and a page counts its rows alone', () => {
@@ -2598,7 +3058,7 @@ suite('usage page, with two agents', () => {
         ];
         const v = view({ report: both({ sessions }) });
         const body = renderFragments(v).body;
-        assert.ok(/<td class="num">1<\/td>/.test(body) && /<td class="num">3<\/td>/.test(body), body);
+        assert.ok(/<td class="num" data-gone="60">1<\/td>/.test(body) && /<td class="num" data-gone="60">3<\/td>/.test(body), body);
         // Their sizes in the session's details, where its records give them.
         assert.ok(bandOf(v, 's', `claude-code\u0000${sessions[0].sessionId}`).includes('<span class="reason">160,000 → 12,000</span>'));
         const codex = bandOf(v, 's', `codex\u0000${codexSession.sessionId}`);
@@ -2630,6 +3090,9 @@ suite('usage page, with two agents', () => {
         assert.ok(fragments.controls.includes('data-agent-filter="codex" aria-pressed="false"') && fragments.controls.includes('data-agent-filter="all" aria-pressed="true"'));
         assert.ok(fragments.body.includes('<h2>By agent</h2>'));
         assert.ok(fragments.body.includes('data-sort-key="agent"'));
+        // Narrowed, a session's agent gives way after its compactions and its requests, before its active time.
+        assert.ok(fragments.body.includes('<th data-gone="45" aria-sort="none"><button type="button" data-sort-key="agent">Agent</button></th>'));
+        assert.ok(fragments.body.includes('<th class="num" data-gone="51.5" aria-sort="none"><button type="button" data-sort-key="requests">'));
         assert.ok(bandOf(view({ report: both(), agentsOn: { 'claude-code': true, codex: true } }), 's', 'codex\u0000codex-thread').includes('Codex · <span class="id">codex-thread</span>'));
         assert.ok(fragments.body.includes('Codex: weekly limit') && fragments.body.includes('Claude Code: five hour limit'));
         assert.deepStrictEqual(fragments.csv.rows.map(r => r[0]), ['codex']);
@@ -2646,9 +3109,9 @@ suite('usage page, with two agents', () => {
         const part = { start: Date.UTC(2026, 9, 9, 10), newest: Date.UTC(2026, 9, 9, 10, 30), requests: 1, ahead: 0, files: 1, oversizeLines: 0, malformedLines: 0 };
         const whole = { start: Date.UTC(2026, 9, 1), newest: Date.UTC(2026, 9, 9, 11), requests: 41, ahead: 2, files: 2, oversizeLines: 1, malformedLines: 7 };
         const codex = renderFragments(view({ agent: 'codex', report: both({ agent: 'codex', coverage: part, history: whole }) }));
-        assert.ok(codex.diagnostics.includes('41 requests from 2 files, since 2026-10-01 00:00') && codex.diagnostics.includes('7 malformed, 1 too long to read'), codex.diagnostics);
+        assert.ok(codex.diagnostics.includes(`41 requests from 2 files, since ${wholeTime('2026-10-01 00:00')}`) && codex.diagnostics.includes('7 malformed, 1 too long to read'), codex.diagnostics);
         assert.ok(codex.diagnostics.includes("2 requests dated more than a day after this machine's clock"), codex.diagnostics);
-        assert.ok(codex.status.includes('newest record 2026-10-09 11:00'), codex.status);
+        assert.ok(codex.status.includes(`newest record ${wholeTime('2026-10-09 11:00')}`), codex.status);
         // Its range since its own first record.
         assert.strictEqual(codex.choices?.since, 'Since 2026-10-09');
         // A history kept, none of it the chosen agent's: still the history, with its filters to choose another.
@@ -2710,6 +3173,9 @@ suite('usage page, with two agents', () => {
         assert.ok(page.includes('>30.0%<') && page.includes('>70.0%<') && !page.includes('Shares are of'), page);
         const accountsTable = page.slice(page.indexOf('id="accounts"'), page.indexOf('data-anchor="projects"'));
         assert.ok(accountsTable.includes('data-sort-key="agent"') && accountsTable.includes('data-k-agent="Codex"'), accountsTable);
+        // Narrowed, an account's agent gives way last, after its share and its sessions: two agents' Not recorded read alike.
+        assert.ok(accountsTable.includes('<th data-gone="29.5" aria-sort="none"><button type="button" data-sort-key="agent">Agent</button></th>'), accountsTable);
+        assert.ok(accountsTable.includes('<th class="num" data-gone="35.5" aria-sort="none"><button type="button" data-sort-key="sessions">') && accountsTable.includes('<th class="num" data-gone="41.5" aria-sort="none"><button type="button" data-sort-key="share">'), accountsTable);
         // Codex's, by its number and its plan as Codex names it; named in its own setting by its user's id; its ids and plan in its details.
         assert.ok(page.includes('>Account 1 (Pro 100)</button>'), page);
         assert.ok(page.includes(`data-action="nameAccount" data-agent="codex" data-account="${codexOwner.accountUuid}" data-key="${codexKey}"`), page);
