@@ -51,6 +51,9 @@ jobs:
     permissions:
       # The GitHub release.
       contents: write
+      # The token GitHub gives this job, for the Marketplace's trusted
+      # publishing to exchange: see its step below.
+      id-token: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -79,16 +82,36 @@ jobs:
       # `!cancelled()` lifts that gate; `steps.download.outcome` keeps it
       # honest, so a failed download never reaches a publish. Both publishes
       # take --skip-duplicate, which makes a re-run idempotent.
-      # VSCE_PAT is an Azure DevOps token for all organizations, a kind Azure
-      # DevOps stops honouring on 2026-12-01 (code.visualstudio.com, Publishing
-      # Extensions). Before then, publish with Microsoft Entra ID instead:
-      # azure/login with a federated credential, then
-      # `vsce publish --azure-credential`, which vsce 2.26.1 and later take.
+      # The Marketplace by trusted publishing first (vsce 4 and later): the
+      # job's OIDC token, which names this repository, this workflow and the
+      # marketplace environment, exchanged for a credential of 15 minutes, as
+      # a policy on the publisher's Trusted Publishing page allows, with no
+      # secret kept here. Without such a policy, VSCE_PAT, as before: an Azure
+      # DevOps token for all organizations, a kind Azure DevOps retires (on
+      # 2026-12-01, says code.visualstudio.com; all of them on 2027-01-27,
+      # says Azure DevOps' own page). Should neither be taken, the VSIX on the
+      # GitHub release this job makes can be uploaded on the publisher's page.
+      # vsce writes why trusted publishing failed as an error annotation, on a
+      # run the PAT may still publish from: a warning here, as the fallback's
+      # own, and an error again should the PAT fail too. pipefail, which the
+      # default shell lacks, keeps vsce's exit code, and sed -u its lines as
+      # they come, which a cancelled run would otherwise lose.
       - name: Publish to the VS Code Marketplace
         if: ${{ !cancelled() && steps.download.outcome == 'success' }}
         env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: ./node_modules/.bin/vsce publish --no-dependencies --skip-duplicate --packagePath llm-tokenizer.vsix
+          PAT: ${{ secrets.VSCE_PAT }}
+        run: |
+          set -o pipefail
+          trusted=$(mktemp)
+          if ./node_modules/.bin/vsce publish --oidc --no-dependencies --skip-duplicate --packagePath llm-tokenizer.vsix | tee "$trusted" | sed -u 's/^::error::/::warning::/'; then
+            exit 0
+          fi
+          echo "::warning::Trusted publishing did not publish: publishing to the Marketplace with VSCE_PAT"
+          if VSCE_PAT="$PAT" ./node_modules/.bin/vsce publish --no-dependencies --skip-duplicate --packagePath llm-tokenizer.vsix; then
+            exit 0
+          fi
+          grep '^::error::' "$trusted" || true
+          exit 1
 
       - name: Publish to Open VSX
         if: ${{ !cancelled() && steps.download.outcome == 'success' }}
