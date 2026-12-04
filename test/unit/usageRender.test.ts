@@ -676,6 +676,8 @@ function livePage(
             listeners.keydown?.({ key, stopPropagation: () => (stopped = true) });
             return stopped;
         },
+        /** A pointer put down anywhere: pointerdown, which bubbles. */
+        pointerDown: () => listeners.pointerdown?.({ target: null }),
         /** A click on a row itself, not on a button in it. */
         clickRow: (row: unknown) => listeners.click({ target: { closest: (selector: string) => (selector === 'button' ? null : selector === 'tbody tr' ? row : null) } }),
         /** The host's answer to a row opened: its details. */
@@ -1703,6 +1705,73 @@ suite('usage page', () => {
         page.document.activeElement = { matches: (s: string) => s === '.pages[id]', id: 'limits', closest: () => null, getAttribute: () => null };
         page.update(renderFragments(view({ zone: 'UTC' })), []);
         assert.deepStrictEqual(page.focused, ['#limits']);
+    });
+
+    test("a focused range, agent or scope button is ringed whole: over the button after it and the line below, apart from a pressed one filled with the ring's colour, and in High Contrast around its pressed mark; a pressed one is marked in every theme", () => {
+        const html = renderUsagePage('n0nce', "default-src 'none'", renderFragments(view()));
+        // In High Contrast a pressed one's outline whole, drawn above the button after it, whose border it shares.
+        assert.ok(html.includes('body.vscode-high-contrast .segmented button[aria-pressed="true"] { position: relative; }'));
+        // In forced colours, which paint every button alike, underlined.
+        assert.ok(/@media \(forced-colors: active\) \{[^@]*\n {4}button\[aria-pressed="true"\] \{ text-decoration: underline 2px; text-underline-offset: 3px; \}\n\}/.test(html), 'a pressed button unmarked in forced colours');
+        // Above its neighbours, the page's own colour between it and its ring.
+        assert.ok(html.includes('.segmented button:focus-visible { z-index: 1; box-shadow: 0 0 0 2px var(--surface); }'));
+        // In High Contrast a pressed one is marked by an outline, which took the ring's place: ringed as any button, its mark inside the ring.
+        const pressed = html.indexOf('body.vscode-high-contrast button[aria-pressed="true"] { outline: 1px solid var(--vscode-contrastActiveBorder); outline-offset: -1px; }');
+        const focused = html.indexOf(
+            'body.vscode-high-contrast button[aria-pressed="true"]:focus-visible {\n    outline: 1px solid var(--vscode-focusBorder);\n    outline-offset: 2px;\n    box-shadow: 0 0 0 2px var(--surface), inset 0 0 0 1px var(--vscode-contrastActiveBorder);\n}',
+        );
+        assert.ok(pressed >= 0 && focused > pressed, 'a pressed button whose focus shows nothing');
+    });
+
+    test("a control Tab gives focus to comes into view with its ring, 3 px outside it, or with its row, a row's button's ring; focus an update gives back, or another key or a pointer moves, is left where it is", () => {
+        const page = livePage(renderFragments(view()), []);
+        const control = (top: number, bottom: number, row?: { top: number; bottom: number }) => ({
+            getBoundingClientRect: () => ({ top, bottom }),
+            matches: (s: string) => row !== undefined && s === 'button.twist',
+            closest: (s: string) => (s === 'tr' && row ? { getBoundingClientRect: () => row } : null),
+        });
+        const tab = (target: unknown) => {
+            page.press('Tab');
+            page.focusIn(target);
+        };
+        // At the window's foot, 800 px, its ring 3 px below it: the page goes up what the ring needs, a part of a pixel a whole one.
+        tab(control(780, 798));
+        tab(control(780, 797.4));
+        assert.deepStrictEqual(page.window.scrolledBy, [
+            [0, 1],
+            [0, 1],
+        ]);
+        // A row's button, ringed on its row.
+        tab(control(770, 790, { top: 766, bottom: 802.5 }));
+        assert.deepStrictEqual(page.window.scrolledBy.at(-1), [0, 3]);
+        // At its top, by Shift+Tab: the page goes down.
+        tab(control(1, 20));
+        tab(control(1.6, 20));
+        assert.deepStrictEqual(page.window.scrolledBy.slice(-2), [
+            [0, -2],
+            [0, -2],
+        ]);
+        // One out of view the browser centres, ring and all; one in view with its ring stays; a row taller than the window is left as the browser leaves it.
+        const moved = page.window.scrolledBy.length;
+        tab(control(900, 920));
+        tab(control(100, 120));
+        tab(control(700, 720, { top: -100, bottom: 900 }));
+        assert.strictEqual(page.window.scrolledBy.length, moved);
+        // Tab's mark goes with the first focus it moves: a second, as a sort's or a click's queued behind the Tab, is left where it is.
+        page.press('Tab');
+        page.focusIn(control(100, 120));
+        page.focusIn(control(780, 798));
+        // So it goes with another key, a pointer put down, or the browser done moving focus, which may have left the page.
+        page.press('Tab');
+        page.press('Enter');
+        page.focusIn(control(780, 798));
+        page.press('Tab');
+        page.pointerDown();
+        page.focusIn(control(780, 798));
+        page.press('Tab');
+        page.elapse();
+        page.focusIn(control(780, 798));
+        assert.strictEqual(page.window.scrolledBy.length, moved);
     });
 
     test('High Contrast and forced colours: an open row dotted, as a list marks a selection, a focused one ringed solid, and the triangle in the text colour', () => {

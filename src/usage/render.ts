@@ -1823,6 +1823,8 @@ button[aria-pressed="true"], button.primary {
 }
 button[aria-disabled="true"] { opacity: 0.6; cursor: default; }
 button:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; }
+/* A group's focused button rings itself over its neighbours, the page's own colour between: on a pressed one, filled with the ring's colour, that is what shows. */
+.segmented button:focus-visible { z-index: 1; box-shadow: 0 0 0 2px var(--surface); }
 .muted, .note, .reason { color: var(--ink-muted); }
 .note { font-size: 0.9em; margin: 10px 0 0; }
 .hero-value { font-size: 48px; font-weight: 600; line-height: 1.05; letter-spacing: -0.02em; }
@@ -2026,12 +2028,22 @@ body.vscode-high-contrast tr.open { outline: 1px dotted var(--vscode-contrastAct
 body.vscode-high-contrast table.opens tbody tr:not(.detail):not(.open):not(:has(button.twist:focus-visible)):hover { outline: 1px dashed var(--vscode-contrastActiveBorder); outline-offset: -1px; }
 body.vscode-high-contrast .band { border: 1px solid var(--vscode-contrastBorder); }
 body.vscode-high-contrast button[aria-pressed="true"] { outline: 1px solid var(--vscode-contrastActiveBorder); outline-offset: -1px; }
+/* Drawn above the button after it, whose border it shares: its outline whole. */
+body.vscode-high-contrast .segmented button[aria-pressed="true"] { position: relative; }
+/* Focused, ringed as any button is, its pressed mark kept inside the ring. */
+body.vscode-high-contrast button[aria-pressed="true"]:focus-visible {
+    outline: 1px solid var(--vscode-focusBorder);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--surface), inset 0 0 0 1px var(--vscode-contrastActiveBorder);
+}
 /* Forced colours drop the shadows that mark a focused row, and fill a border's clear sides: a ring of their own, and the triangle drawn with the text's colour. */
 @media (forced-colors: active) {
     tr.open { outline: 1px dotted Highlight; outline-offset: -1px; }
     table.opens tr:has(button.twist:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
     button.twist::before { forced-color-adjust: none; border-color: transparent transparent transparent ButtonText; }
     .band { border: 1px solid CanvasText; }
+    /* The range, agent or scope chosen, which forced colours paint as any other button: underlined. */
+    button[aria-pressed="true"] { text-decoration: underline 2px; text-underline-offset: 3px; }
 }
 </style>
 </head>
@@ -2445,14 +2457,43 @@ ${INFO_TIP_SCRIPT}
         if (strip && strip.classList && strip.classList.contains('pages')) { settle(strip); }
     }, true);
 
+    /**
+     * A control Tab gave focus to, with its ring: the browser brings the
+     * control into view, not its ring, three pixels outside it, nor an
+     * opener's, its row's own; and it leaves one in view where it is. One out
+     * of view it centres, ring and all.
+     */
+    function ringInView(target) {
+        const own = target && target.getBoundingClientRect ? target.getBoundingClientRect() : null;
+        if (!own || own.bottom <= 0 || own.top >= window.innerHeight) { return; }
+        const row = target.matches('button.twist') ? target.closest('tr') : null;
+        const ring = row ? row.getBoundingClientRect() : { top: own.top - 3, bottom: own.bottom + 3 };
+        if (ring.bottom - ring.top > window.innerHeight) { return; }
+        const by = ring.top < 0 ? Math.floor(ring.top) : ring.bottom > window.innerHeight ? Math.ceil(ring.bottom - window.innerHeight) : 0;
+        if (by !== 0) { window.scrollBy(0, by); }
+    }
+    // Set by Tab, for the focus it moves, and by nothing else: focus an
+    // update gives back, or a click or a key queued behind the Tab moves,
+    // stays where the reader left the page. The first focus after it takes
+    // it; any other key or a pointer ends it, and so does the browser done
+    // moving focus, which may have left the page.
+    let tabbing = false;
+    document.addEventListener('pointerdown', () => { tabbing = false; });
+
     // Focus that lands on a page turns its strip there, if it is not there
     // already: one that cuts a glide short can leave no scrollend behind.
+    // Focus Tab moves comes into view with its ring.
     document.addEventListener('focusin', e => {
         const page = e.target && e.target.closest && e.target.closest('.pages > .page');
-        if (!page) { return; }
-        const strip = page.parentElement;
-        const index = pagesIn(strip).indexOf(page);
-        if (index !== at[strip.id] || Math.abs(strip.scrollLeft - index * strip.clientWidth) >= 1) { turn(strip, index, false); }
+        if (page) {
+            const strip = page.parentElement;
+            const index = pagesIn(strip).indexOf(page);
+            if (index !== at[strip.id] || Math.abs(strip.scrollLeft - index * strip.clientWidth) >= 1) { turn(strip, index, false); }
+        }
+        if (tabbing) {
+            tabbing = false;
+            ringInView(e.target);
+        }
     });
 
     function arrange() {
@@ -2845,8 +2886,14 @@ ${INFO_TIP_SCRIPT}
     });
 
     // Escape in a band closes it, back on its row's button. VS Code hears
-    // every other key, and this one too where nothing here takes it.
+    // every other key, and this one too where nothing here takes it. Tab
+    // marks the focus it moves, until the browser has moved it.
     document.addEventListener('keydown', e => {
+        tabbing = e.key === 'Tab';
+        if (tabbing) {
+            setTimeout(() => { tabbing = false; }, 0);
+            return;
+        }
         if (e.key !== 'Escape') { return; }
         // A tip open takes Escape first.
         if (tips.escape()) {
