@@ -2059,6 +2059,7 @@ body.vscode-high-contrast button[aria-pressed="true"]:focus-visible {
 <div id="diagnostics-slot">${first.diagnostics}</div>
 <div id="live" class="sr-only" aria-live="polite"></div>
 </div>
+<div id="floor"></div>
 <div id="tips-slot">${first.tips}</div>
 <script nonce="${nonce}">
 (function () {
@@ -2094,8 +2095,16 @@ body.vscode-high-contrast button[aria-pressed="true"]:focus-visible {
             vscode.setState({ scrollY: window.scrollY, anchor: anchorNow(), sorts, at, diagnostics: !!(diagnostics && diagnostics.open), opened });
         });
     }
-    window.addEventListener('scroll', keep, { passive: true });
-    document.addEventListener('toggle', keep, true);
+    // Scrolled: the page's floor lowered, and where the page is kept.
+    window.addEventListener('scroll', () => {
+        lowerFloor();
+        keep();
+    }, { passive: true });
+    // Diagnostics, a disclosure or a tip opened or closed: the page's floor lowered, and whether Diagnostics is open kept.
+    document.addEventListener('toggle', () => {
+        lowerFloor();
+        keep();
+    }, true);
 ${PAGE_TEXT_HELPERS}
 ${INFO_TIP_SCRIPT}
     const controls = document.getElementById('choices');
@@ -2165,13 +2174,49 @@ ${INFO_TIP_SCRIPT}
     /** Run a change to the page, and keep the reader's place where it was: the browser's own anchoring loses it to a region written anew. */
     function holdAnchor(change) {
         const before = anchorNow();
-        change();
-        const again = before && document.querySelector(before.sel);
-        if (again) {
-            const delta = again.getBoundingClientRect().top - before.top;
-            if (Math.abs(delta) >= 1) { window.scrollBy(0, delta); }
-        }
+        holdFloor(() => {
+            change();
+            const again = before && document.querySelector(before.sel);
+            if (again) {
+                const delta = again.getBoundingClientRect().top - before.top;
+                if (Math.abs(delta) >= 1) { window.scrollBy(0, delta); }
+            }
+        });
     }
+
+    // The page's end never comes up under the reader: what a page turned,
+    // its rows' details hidden with it, a row closed or an update takes away
+    // below the window's foot, a floor after the page makes up, and gives up
+    // again as the reader scrolls back. Else the window, at the page's end,
+    // is pulled up with it, and all it shows moves down from under the pointer.
+    const floor = document.getElementById('floor');
+    let holding = 0;
+    function holdFloor(change) {
+        // As high as the window's foot while the page changes, whatever it lays out meanwhile.
+        if (holding === 0) { floor.style.height = Math.ceil(window.scrollY + window.innerHeight) + 'px'; }
+        holding += 1;
+        try { change(); } finally { holding -= 1; }
+        if (holding === 0) { floor.style.height = floorNeeds() + 'px'; }
+    }
+    /**
+     * What of the window's foot the page's own end leaves to the floor: none
+     * at the page's top, where nothing pulls the window up. Measured from the
+     * boxes, as the page is laid out to a part of a pixel, to within half a
+     * device pixel, which the browser rounds away.
+     */
+    function floorNeeds() {
+        if (!(window.scrollY > 0)) { return 0; }
+        const foot = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+        const own = document.body.getBoundingClientRect().bottom - floor.getBoundingClientRect().height;
+        return Math.max(0, Math.ceil(foot - own - 0.5 / (window.devicePixelRatio || 1)));
+    }
+    /** The floor gives up what the window no longer reaches: scrolled back up, made shorter, or the page grown under it. */
+    function lowerFloor() {
+        if (holding > 0 || !(floor.offsetHeight > 0)) { return; }
+        const height = floorNeeds();
+        if (height < floor.offsetHeight) { floor.style.height = height + 'px'; }
+    }
+    window.addEventListener('resize', lowerFloor);
 
     /** Whether motion is to be reduced, in VS Code (a class on the body) or in the system. */
     function reduced() {
@@ -2384,6 +2429,9 @@ ${INFO_TIP_SCRIPT}
     // The page a strip has come to rest on: the only one that can be reached,
     // and the one its pager tells of.
     function settle(strip) {
+        holdFloor(() => settled(strip));
+    }
+    function settled(strip) {
         const pages = pagesIn(strip);
         const width = strip.clientWidth;
         const index = width > 0 ? Math.max(0, Math.min(pages.length - 1, Math.round(strip.scrollLeft / width))) : at[strip.id] || 0;
@@ -2447,7 +2495,7 @@ ${INFO_TIP_SCRIPT}
             // Only the page it glides to can be reached from the start: Tab
             // after the pager's button goes into it, never back into the page
             // it leaves, where focus would stop the glide halfway.
-            pages.forEach((page, i) => { page.inert = i !== to; });
+            holdFloor(() => pages.forEach((page, i) => { page.inert = i !== to; }));
             strip.scrollTo({ left, behavior: 'smooth' });
         } else {
             strip.scrollLeft = left;
@@ -2788,6 +2836,17 @@ ${INFO_TIP_SCRIPT}
 
     document.addEventListener('click', e => {
         const button = e.target.closest('button');
+        // Diagnostics opened or closed in view, held as a row is: closed at the page's end, the page does not come up under the pointer.
+        const summary = button ? null : e.target.closest('#diagnostics > summary');
+        if (summary) {
+            const box = summary.getBoundingClientRect();
+            if (box.bottom > 0 && box.top < window.innerHeight) {
+                e.preventDefault();
+                const details = summary.parentElement;
+                holdAnchor(() => { details.open = !details.open; });
+            }
+            return;
+        }
         if (!button) {
             // A click anywhere on a row that opens, but in its band, or one that ends a selection made in it.
             const row = e.target.closest('tbody tr');
@@ -2925,11 +2984,15 @@ ${INFO_TIP_SCRIPT}
     if (saved.diagnostics === true && diagnostics) { diagnostics.open = true; }
     const anchor = plain(saved.anchor);
     const anchored = typeof anchor.sel === 'string' && ANCHOR.test(anchor.sel) && typeof anchor.top === 'number' ? document.querySelector(anchor.sel) : null;
+    const back = anchored ? anchored.getBoundingClientRect().top - anchor.top : typeof saved.scrollY === 'number' && saved.scrollY > 0 ? saved.scrollY : 0;
+    // Room to go back to, though the page's end is now above it: what a floor held there when the page was hidden, it holds again.
+    if (back > 0) { floor.style.height = Math.ceil(window.scrollY + back + window.innerHeight) + 'px'; }
     if (anchored) {
         window.scrollBy(0, anchored.getBoundingClientRect().top - anchor.top);
     } else if (typeof saved.scrollY === 'number' && saved.scrollY > 0) {
         window.scrollTo(0, saved.scrollY);
     }
+    floor.style.height = floorNeeds() + 'px';
     vscode.postMessage({ type: 'ready', zone: Intl.DateTimeFormat().resolvedOptions().timeZone, open: opened.slice() });
 })();
 </script>

@@ -522,8 +522,12 @@ function livePage(
     saved?: unknown,
     /** The sections' headings, the reader's places on the page, in the order shown. */
     anchors: () => unknown[] = () => [],
-    /** What an id, or a selector of all its matches, finds, where a test says: a tip, the (i)s. */
-    more: { byId?: (id: string) => unknown; all?: (selector: string) => unknown[] | undefined } = {},
+    /**
+     * What an id, or a selector of all its matches, finds, where a test says:
+     * a tip, the (i)s; how tall the document is; and what a read of the
+     * layout does first, as a browser pulls the window back to the page's end.
+     */
+    more: { byId?: (id: string) => unknown; all?: (selector: string) => unknown[] | undefined; height?: () => number; read?: (window: { scrollY: number; innerHeight: number }) => void } = {},
 ) {
     const html = renderUsagePage('n0nce', "default-src 'none'", fragments);
     const script = /<script nonce="n0nce">([\s\S]*)<\/script>/.exec(html)?.[1];
@@ -547,7 +551,14 @@ function livePage(
     const document = {
         activeElement: null as unknown,
         hasFocus: () => true,
-        body: { classList: { contains: (name: string) => name === 'vscode-reduce-motion' && motion.vscodeReduced === true } },
+        body: {
+            classList: { contains: (name: string) => name === 'vscode-reduce-motion' && motion.vscodeReduced === true },
+            // The page's box, which ends where the document does, in the window's pixels.
+            getBoundingClientRect: () => {
+                more.read?.(window);
+                return { bottom: (more.height?.() ?? 0) - window.scrollY };
+            },
+        },
         getElementById: (id: string) =>
             more.byId?.(id) ??
             (id === 'diagnostics'
@@ -558,6 +569,9 @@ function livePage(
                     ? (strips.flatMap(strip => strip.children.flatMap(page => page.tBodies[0].rows)).find(r => 'id' in r && r.id === id) ?? null)
                     : (strips.find(s => s.id === id) ?? {
                       id,
+                      style: {},
+                      offsetHeight: 0,
+                      getBoundingClientRect: () => ({ height: 0 }),
                       set innerHTML(_html: string) {
                           // The update writes the slots; what it wrote is the new DOM.
                           written.push(id);
@@ -570,8 +584,15 @@ function livePage(
                       querySelector: () => null,
                       querySelectorAll: () => [],
                   })),
-        // The window's width, which a tip is placed within.
-        documentElement: { clientWidth: 1000, getBoundingClientRect: () => ({ width: 1000 }) },
+        // The window's width, which a tip is placed within, and the document's height.
+        documentElement: {
+            clientWidth: 1000,
+            getBoundingClientRect: () => ({ width: 1000 }),
+            get scrollHeight() {
+                more.read?.(window);
+                return more.height?.() ?? 0;
+            },
+        },
         querySelectorAll: (selector: string) =>
             more.all?.(selector) ??
             (selector === '.pages'
@@ -627,7 +648,11 @@ function livePage(
             this.scrolledBy.push(by);
         },
         getSelection: () => selection,
-        addEventListener: (name: string, fn: (e: unknown) => void) => (listeners[`window:${name}`] = fn),
+        // Every listener of an event, as a window keeps them: the tips' and the page's own on resize.
+        addEventListener: (name: string, fn: (e: unknown) => void) => {
+            const before = listeners[`window:${name}`];
+            listeners[`window:${name}`] = before ? e => (before(e), fn(e)) : fn;
+        },
         matchMedia: (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' && motion.systemReduced === true }),
     };
     // The observers the page makes, which a resize of the panel calls, and what each watches.
@@ -675,6 +700,14 @@ function livePage(
             let stopped = false;
             listeners.keydown?.({ key, stopPropagation: () => (stopped = true) });
             return stopped;
+        },
+        /** The window resized: resize, on the window. */
+        resizeWindow: () => listeners['window:resize']?.({}),
+        /** A click on what `closest` finds from its target; whether the page took its default from the browser. */
+        clickAt: (closest: (selector: string) => unknown) => {
+            let prevented = false;
+            listeners.click({ target: { closest }, preventDefault: () => (prevented = true) });
+            return prevented;
         },
         /** A pointer put down anywhere: pointerdown, which bubbles. */
         pointerDown: () => listeners.pointerdown?.({ target: null }),
@@ -882,12 +915,13 @@ function runPage(
     assert.ok(script);
     const posted: { type: string; text?: string }[] = [];
     const listeners: Record<string, (e: unknown) => void> = {};
-    const element = () => ({ innerHTML: '', open: false, querySelector: () => null, querySelectorAll: () => [] });
+    const element = () => ({ innerHTML: '', open: false, style: {}, offsetHeight: 0, querySelector: () => null, querySelectorAll: () => [] });
     // Timers that run only when the test says time has passed.
     const timers = new Map<number, () => void>();
     let timer = 0;
     const document = {
         getElementById: (id: string) => (id === 'choices' && dom.choices ? dom.choices : element()),
+        documentElement: { scrollHeight: 0 },
         querySelector: () => null,
         querySelectorAll: () => [],
         addEventListener: (name: string, fn: (e: unknown) => void) => (listeners[name] = fn),
@@ -915,7 +949,16 @@ function runPage(
     vm.runInNewContext(script, {
         acquireVsCodeApi: () => ({ postMessage: (m: { type: string }) => posted.push(m), getState: () => undefined, setState: () => undefined }),
         document,
-        window: { origin: ORIGIN, scrollY: 0, scrollTo: () => undefined, addEventListener: (name: string, fn: (e: unknown) => void) => (listeners[`window:${name}`] = fn) },
+        window: {
+            origin: ORIGIN,
+            scrollY: 0,
+            innerHeight: 800,
+            scrollTo: () => undefined,
+            addEventListener: (name: string, fn: (e: unknown) => void) => {
+                const before = listeners[`window:${name}`];
+                listeners[`window:${name}`] = before ? e => (before(e), fn(e)) : fn;
+            },
+        },
         requestAnimationFrame: () => 0,
         setTimeout: (fn: () => void) => (timers.set(++timer, fn), timer),
         clearTimeout: (id: number) => timers.delete(id),
@@ -2683,6 +2726,172 @@ suite('usage page, rows that open', () => {
         assert.deepStrictEqual(opened(page), [[zero.dataset.detail], [zero.dataset.detail, one.dataset.detail], [one.dataset.detail]]);
         // And kept, for when the page comes back.
         assert.deepStrictEqual(JSON.parse(JSON.stringify(page.kept()?.opened)), [one.dataset.detail]);
+    });
+
+    /**
+     * A page laid out as a browser lays it out: its own height, the floor
+     * after it, and the window's scroll, which a read of the layout pulls back
+     * to the document's end, and scrollBy moves no further than it.
+     */
+    const laidOut = (own: () => number) => {
+        let height = 0;
+        let win: { scrollY: number; innerHeight: number } | null = null;
+        const read = (window?: { scrollY: number; innerHeight: number }) => {
+            win = window ?? win;
+            if (win) {
+                win.scrollY = Math.min(win.scrollY, Math.max(0, own() + height - win.innerHeight));
+            }
+        };
+        const floor = {
+            style: {
+                set height(value: string) {
+                    height = parseFloat(value);
+                },
+            },
+            get offsetHeight() {
+                return height;
+            },
+            getBoundingClientRect: () => {
+                read();
+                return { height };
+            },
+        };
+        return {
+            floor: () => height,
+            more: { byId: (id: string) => (id === 'floor' ? floor : undefined), height: () => own() + height, read },
+            /** The page's window, scrolled as a browser scrolls it. */
+            attach(page: ReturnType<typeof livePage>) {
+                win = page.window;
+                page.window.scrollBy = (...by: unknown[]) => {
+                    page.window.scrollY += by[1] as number;
+                    read();
+                    page.window.scrolledBy.push(by);
+                };
+            },
+        };
+    };
+
+    test("a page turned, its rows' details hidden with it, or a row closed, never pulls the window up at the page's end: a floor makes up what goes from below the window's foot, and gives it up as the window no longer reaches it", () => {
+        const list = strip(12);
+        const pager = fakePager('sessions');
+        const [zero] = list.twists();
+        // The page's own height: 3000 px with its first page in view and a row of it open, 2600 without: an inert page's details are hidden.
+        const layout = laidOut(() => (list.reachable()[0] === 0 && bandAfter(list, 's00') ? 3000 : 2600));
+        const page = livePage({ ...renderFragments(view()), details: { [zero.dataset.detail]: '<div class="band">zero</div>' } }, [list], [pager], { vscodeReduced: true }, undefined, undefined, undefined, layout.more);
+        layout.attach(page);
+        page.click(zero);
+        // At the page's top nothing pulls the window up: no floor, though the next page is shorter than the window's foot was.
+        page.click(pager.button('next'));
+        page.click(pager.button('previous'));
+        assert.deepStrictEqual([page.window.scrollY, layout.floor()], [0, 0]);
+        // The window at the page's end, its foot at 3000: the next page, 400 px shorter, is made up to it, and the window stays.
+        page.window.scrollY = 2200;
+        page.click(pager.button('next'));
+        assert.deepStrictEqual([list.reachable(), page.window.scrollY, layout.floor()], [[1], 2200, 400]);
+        // Scrolled back up, the floor gives up what the window leaves; far enough, all of it.
+        page.scroll(2100);
+        assert.strictEqual(layout.floor(), 300);
+        page.scroll(1000);
+        assert.strictEqual(layout.floor(), 0);
+        // A row closed at the page's end: the same.
+        page.click(pager.button('previous'));
+        page.window.scrollY = 2200;
+        page.click(zero);
+        assert.deepStrictEqual([bandAfter(list, 's00'), page.window.scrollY, layout.floor()], [null, 2200, 400]);
+        // The window made shorter: the floor gives up what it no longer reaches, the window where it was.
+        page.window.innerHeight = 600;
+        page.resizeWindow();
+        assert.deepStrictEqual([page.window.scrollY, layout.floor()], [2200, 200]);
+        // Gliding to the next page, as motion allows: the page it leaves goes inert at once, and the floor holds from then.
+        const gliding = strip(12);
+        const [first] = gliding.twists();
+        const glidingPager = fakePager('sessions');
+        const glide = laidOut(() => (gliding.reachable()[0] === 0 && bandAfter(gliding, 's00') ? 3000 : 2600));
+        const moving = livePage({ ...renderFragments(view()), details: { [first.dataset.detail]: '<div class="band">first</div>' } }, [gliding], [glidingPager], {}, undefined, undefined, undefined, glide.more);
+        glide.attach(moving);
+        moving.click(first);
+        moving.window.scrollY = 2200;
+        moving.click(glidingPager.button('next'));
+        assert.deepStrictEqual([gliding.glides, gliding.reachable(), moving.window.scrollY, glide.floor()], [[600], [1], 2200, 400]);
+    });
+
+    test("an update that writes the page anew at its end, more above the reader and less below, keeps them where they were: the floor holds the window while the place is kept, and only then fits", () => {
+        const ref = { written: [] as string[] };
+        const updated = () => ref.written.includes('body');
+        // 60 px more above Sessions' heading, 200 less below it.
+        const layout = laidOut(() => (updated() ? 2860 : 3000));
+        const sessions = {
+            getBoundingClientRect: () => {
+                layout.more.read();
+                const top = (updated() ? 2360 : 2300) - page.window.scrollY;
+                return { top, bottom: top + 20 };
+            },
+            closest: (selector: string) => (selector === '[data-anchor]' ? { dataset: { anchor: 'sessions' } } : null),
+            matches: (selector: string) => selector === 'h2',
+        };
+        // A list on the page, which the update arranges again inside its own hold.
+        const page: ReturnType<typeof livePage> = livePage(
+            renderFragments(view()),
+            [strip(12)],
+            [],
+            { vscodeReduced: true },
+            selector => (selector === '[data-anchor="sessions"] h2' ? sessions : undefined),
+            undefined,
+            () => [sessions],
+            layout.more,
+        );
+        layout.attach(page);
+        ref.written = page.written;
+        page.window.scrollY = 2200;
+        page.update(renderFragments(view({ zone: 'UTC' })), [strip(12)]);
+        assert.deepStrictEqual([page.window.scrollY, sessions.getBoundingClientRect().top, layout.floor()], [2260, 100, 200]);
+    });
+
+    test("Diagnostics closed at the page's end leaves the window where it is, as a row closed does; a page brought back goes back to where a floor held it; a part of a device pixel is no floor", () => {
+        const details = { open: true };
+        const layout = laidOut(() => (details.open ? 3000 : 2700));
+        const page = livePage(renderFragments(view()), [], [], { vscodeReduced: true }, undefined, undefined, undefined, layout.more);
+        layout.attach(page);
+        page.window.scrollY = 2200;
+        const summary = (top: number) => ({ getBoundingClientRect: () => ({ top, bottom: top + 20 }), parentElement: details });
+        // Its heading in view: closed by the page, held.
+        const inView = summary(500);
+        assert.strictEqual(page.clickAt(selector => (selector === '#diagnostics > summary' ? inView : null)), true);
+        assert.deepStrictEqual([details.open, page.window.scrollY, layout.floor()], [false, 2200, 300]);
+        // Its toggle, which follows, keeps what the window still needs; opened again, as the browser opens it, the floor gives way to it.
+        page.toggle();
+        assert.strictEqual(layout.floor(), 300);
+        details.open = true;
+        page.toggle();
+        assert.deepStrictEqual([page.window.scrollY, layout.floor()], [2200, 0]);
+        // Out of view, as a keyboard leaves it after scrolling: the browser's.
+        assert.strictEqual(page.clickAt(selector => (selector === '#diagnostics > summary' ? summary(-60) : null)), false);
+        assert.strictEqual(details.open, true);
+
+        // Brought back from its HTML with the scroll a floor held: the floor again, and the window there.
+        const back = laidOut(() => 2600);
+        const again = livePage(renderFragments(view()), [], [], { vscodeReduced: true }, undefined, { scrollY: 2400 }, undefined, back.more);
+        assert.deepStrictEqual([again.window.scrollY, back.floor()], [2400, 600]);
+
+        // Fractions: the window 800.42 px tall at device scale 2, which innerHeight rounds to 800. The page's end 0.2 px above its foot: no floor,
+        // as the browser rounds that away; 0.52 px above it, which innerHeight would miss: a pixel's.
+        for (const [end, floor] of [
+            [2600.22, 0],
+            [2599.9, 1],
+        ]) {
+            const fine = laidOut(() => end);
+            const exact = livePage(renderFragments(view()), [], [], { vscodeReduced: true }, undefined, undefined, undefined, fine.more);
+            Object.assign(exact.window, { visualViewport: { height: 800.42 }, devicePixelRatio: 2, scrollY: 1800 });
+            exact.update(renderFragments(view({ zone: 'UTC' })), []);
+            assert.strictEqual(fine.floor(), floor, String(end));
+        }
+        // A page shorter than its window, at its top: none, whatever the window's unused height.
+        const short = laidOut(() => 500);
+        const top = livePage(renderFragments(view()), [], [], { vscodeReduced: true }, undefined, undefined, undefined, short.more);
+        top.update(renderFragments(view({ zone: 'UTC' })), []);
+        assert.deepStrictEqual([top.window.scrollY, short.floor()], [0, 0]);
+        // The floor follows the page, before the tips.
+        assert.ok(renderUsagePage('n0nce', "default-src 'none'", renderFragments(view())).includes('<div id="live" class="sr-only" aria-live="polite"></div>\n</div>\n<div id="floor"></div>\n<div id="tips-slot">'));
     });
 
     test("a band spans the columns its row shows: one a narrow panel hides is not spanned, and a resize fits it again", () => {
