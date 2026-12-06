@@ -297,8 +297,9 @@ suite('model registry', () => {
     });
 
     test('a model shares another vocabulary only on the evidence its note gives', () => {
-        // MiniMax M3.1 Flash publishes M3's tokenizer.json byte for byte, and
-        // Moonshot calls K3.1 Pro "a post-trained version of Kimi K3". Muse
+        // MiniMax M3.1 Flash publishes M3's tokenizer.json byte for byte, as
+        // Hy4 flash does Hy4's, and Moonshot calls K3.1 Pro "a post-trained
+        // version of Kimi K3". Muse
         // Spark Open has Muse Glimmer's vocabulary but not its added tokens,
         // so it keeps a file of its own.
         const repoOf = (id: string): string | undefined => {
@@ -306,7 +307,7 @@ suite('model registry', () => {
             return encoder && isDownloadable(encoder) ? encoder.repo : undefined;
         };
 
-        for (const [model, owner] of [['MiniMax-M3.1-Flash', 'MiniMax-M3'], ['kimi-k3.1-pro', 'kimi-k3']]) {
+        for (const [model, owner] of [['MiniMax-M3.1-Flash', 'MiniMax-M3'], ['hy4-flash', 'hy4'], ['kimi-k3.1-pro', 'kimi-k3']]) {
             assert.ok(repoOf(model), `${model} downloads no vocabulary`);
             assert.strictEqual(repoOf(model), repoOf(owner), `${model} should share ${owner}'s vocabulary`);
         }

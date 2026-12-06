@@ -13,7 +13,9 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
     M4, which are estimated: OpenAI has not said which encoding GPT-6 uses,
     Google's SDK maps no Gemini 4 to a vocabulary, and M4's weights are not
     out yet. GLM-5.4 counts exactly, with the tokenizer of GLM-5, whose base
-    model Zhipu says it is built from.
+    model Zhipu says it is built from, and so does Hy4 flash, with Hy4's.
+  - Counted exactly now: Hy4, whose weights Tencent has published, with
+    the tokenizer that came with them.
   - Shut down, and so gone, a saved choice moving to the replacement its
     provider names: Claude Sonnet 4.5 (30 November, to Sonnet 5.5), Gemini
     2.5 Pro and 2.5 Flash (routed since 1 December to 3.8 Flash and 3.5
@@ -25,7 +27,7 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
     December, then routed to 4 Carbon), Hy3 (30 December), Claude Opus 4.5
     (22 January) and Gemini 3.1 Flash-Lite (7 May).
 
-  That makes 96 models across 13 providers, 56 of them counted with the
+  That makes 97 models across 13 providers, 58 of them counted with the
   model's own tokenizer.
 
 ### Fixed

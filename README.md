@@ -4,7 +4,7 @@
   <h1>LLM Tokenizer</h1>
 
   <p><b>The ultimate AI token counter for your IDE.</b><br>
-  Token counting for 96 models — exact where the tokenizer is public, honestly labelled where it is not.</p>
+  Token counting for 97 models — exact where the tokenizer is public, honestly labelled where it is not.</p>
 
   <p>
     <a href="https://marketplace.visualstudio.com/items?itemName=matteoteodori.llm-tokenizer">
@@ -41,7 +41,7 @@ Stop copying and pasting into web calculators. Get precise counts right where yo
 ## Features
 
 ### 🎯 Core Features
-- **Exact counts, not guesses**: 56 of the 96 supported models are tokenized with the model's own tokenizer. The rest are clearly marked with `≈`.
+- **Exact counts, not guesses**: 58 of the 97 supported models are tokenized with the model's own tokenizer. The rest are clearly marked with `≈`.
 - **Real-time Token Count**: The active file's token count in the Status Bar
 - **Context Limit Warnings**: Indicators at 80% and 100% of the model's *usable input* limit
 - **Project-wide Counting**: Workspace totals with caching, cancellation, and multi-root support
@@ -78,7 +78,7 @@ session records, on this machine, and sends nothing anywhere.
 
 ## Supported Models
 
-96 models across 13 providers. Every id is checked against the provider's own
+97 models across 13 providers. Every id is checked against the provider's own
 documentation, and a model its provider has retired is removed; one it has
 only deprecated stays until the date it is shut down. A model you picked from
 the status bar is migrated automatically, to the replacement its provider
@@ -106,13 +106,12 @@ name, shortened for Llama: `llama-4-scout` is `Llama-4-Scout-17B-16E-Instruct`.
 | Alibaba    | Qwen3.8 Max/Flash/27B/2.4T-A95B, Qwen3.6 27B, Qwen3.6 35B-A3B | Exact¹ |
 | Alibaba    | Qwen3.7 Max/Plus/Flash, Qwen3.6 Plus | Estimated |
 | Zhipu      | GLM-5.4, GLM-5.3, GLM-5.3-Flash, GLM-5.3-FlashX, GLM-5.2, GLM-5.1, GLM-5 | Exact¹ |
-| Zhipu      | GLM-5-Turbo | Estimated⁵ |
+| Zhipu      | GLM-5-Turbo | Estimated⁴ |
 | MiniMax    | MiniMax M3.1 Flash, M3 | Exact¹ |
-| MiniMax    | MiniMax M4 | Estimated⁶ |
+| MiniMax    | MiniMax M4 | Estimated⁵ |
 | Moonshot   | Kimi K3.1 Pro, K3, K2.7 Code, K2.6 | Exact¹ |
 | Xiaomi     | MiMo V2.6 Pro, V2.6 Flash | Exact¹ |
-| Tencent    | Hy3 | Exact¹ |
-| Tencent    | Hy4 | Estimated⁴ |
+| Tencent    | Hy4, Hy4 flash, Hy3 | Exact¹ |
 
 ¹ After a one-time tokenizer download, from the commit of the vocabulary's
 repository that this version names, and checked against its hash: a later
@@ -126,13 +125,10 @@ own model table stops at `gpt-5` — so they are estimated rather than counted
 with an encoding they may not use. They move to exact as soon as that mapping
 ships.
 
-⁴ Its tokenizer is not published yet: Tencent has promised Hy4's weights but
-not released them.
-
-⁵ Zhipu publishes no tokenizer for GLM-5-Turbo and does not say which
+⁴ Zhipu publishes no tokenizer for GLM-5-Turbo and does not say which
 vocabulary it shares with the rest of GLM-5.
 
-⁶ Its tokenizer is not published yet: MiniMax calls M4 open-weight but has
+⁵ Its tokenizer is not published yet: MiniMax calls M4 open-weight but has
 not released its weights.
 
 ## Usage
@@ -470,7 +466,7 @@ and both are read.
 |------|----------|--------|--------|
 | **Exact, offline** | `12,340` | OpenAI's own BPE, bundled | Every OpenAI model tiktoken maps (all but GPT-6) |
 | **Exact after one download** | `≈` → `12,340` | The model's published vocabulary (~3–35 MB, cached) | Llama, Muse Spark Open, Muse Glimmer, Gemma/Gemini, DeepSeek, Qwen, Mistral, GLM, MiniMax, MiMo, Hy, Kimi |
-| **Estimated** | `≈12,340` | A per-family characters-per-token ratio | Claude, Grok, GPT-6, closed Qwen, recent Gemini, GLM-5-Turbo, MiniMax M4, Hy4 |
+| **Estimated** | `≈12,340` | A per-family characters-per-token ratio | Claude, Grok, GPT-6, closed Qwen, recent Gemini, GLM-5-Turbo, MiniMax M4 |
 
 **Why some models are only estimated.** Anthropic and xAI do not publish a
 tokenizer for any current model, and Anthropic's own guidance is not to
@@ -483,10 +479,9 @@ so those models are marked rather than dressed up.
 Where a close relative publishes a vocabulary, the ratio is measured on it,
 over this repository's own code and docs, and rounded down: o200k_base for
 GPT-6, Gemma's vocabulary for recent Gemini, the open Qwen3.6 vocabulary for
-closed Qwen, the family's published vocabulary for GLM-5-Turbo, M3's for
-MiniMax M4, and Hy4 preview's for Hy4. That puts the total for the measured
-files slightly high, but a single file can still read well below its real
-count, by up to a third.
+closed Qwen, the family's published vocabulary for GLM-5-Turbo, and M3's for
+MiniMax M4. That puts the total for the measured files slightly high, but a
+single file can still read well below its real count, by up to a third.
 Claude's two ratios come from Anthropic's own figures for its two tokenizers.
 Grok is the exception: xAI has published tokenizers only for Grok-1 and
 Grok-2, none for a current model, so its ratio is inferred rather than

@@ -56,7 +56,7 @@ const CLAUDE_LEGACY = 3.3;
  */
 const GROK = 3.7;
 
-// GPT6_UNMAPPED and the five after it are measured, each on the published
+// GPT6_UNMAPPED and the four after it are measured, each on the published
 // vocabulary closest to the models it stands in for, with the bundled
 // gpt-tokenizer or @huggingface/tokenizers (each Hugging Face count less its
 // empty-string baseline, as hfEncoder does). The corpus is this repository's
@@ -108,12 +108,6 @@ const GLM_UNPUBLISHED = 4.1;
 const MINIMAX_UNPUBLISHED = 4.1;
 
 /**
- * Tencent's Hy4, until its weights ship: Hy4 preview's vocabulary, its
- * published relative, measures 3.9496.
- */
-const HY4_UNPUBLISHED = 3.9;
-
-/**
  * Only used until Kimi's rank table has been downloaded. A placeholder, like
  * the bare figures passed to `hf()`: the table itself measures 4.155.
  */
@@ -131,7 +125,8 @@ const KIMI = 3.6;
 //
 // Each is read at the commit its main branch was at on 2026-10-20
 // (HF.museSparkOpen: on 2026-10-25; HF.gemma4, HF.gemma4Large and
-// HF.mistralLarge4: on 2026-11-12), and checked by hash (see PinnedSource).
+// HF.mistralLarge4: on 2026-11-12; HF.hy4: on 2026-12-06), and checked by
+// hash (see PinnedSource).
 // The hashes quoted in the notes below are of the files as published, which
 // is how files were compared; `keptSha256` is not.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -284,6 +279,17 @@ const HF = {
         repo: 'tencent/Hy3',
         revision: 'a960ebc3da325ba167f069f76c41eb62c9280d22',
         keptSha256: '813f61e338a0d897442fa2c408a08cde88c2d4fd5066f56fcf82cc60085f23ec',
+    },
+    /**
+     * Hy4 and Hy4 flash serve a byte-identical tokenizer.json (sha256
+     * 2e3f3d22…), so one download covers both. It is not Hy4 preview's
+     * (ff67615d…): the vocabulary and merges are the same, but 21 of the 832
+     * added tokens are given other uses, the image and video tokens among them.
+     */
+    hy4: {
+        repo: 'tencent/Hy4',
+        revision: 'd5189e504c89ca3bcf58a2d1b58e5a9f2ecdbe3d',
+        keptSha256: '1642736ad2a0c86fd95290191fc4122786ca37798c88acec47b952c6018e58bc',
     },
     /**
      * The Llama placeholder suits Meta's open-weight models: on the corpus
@@ -653,7 +659,7 @@ export const MODELS: ModelInfo[] = [
     { id: 'kimi-k2.6', label: 'Kimi K2.6', provider: 'Moonshot', contextLimit: 262_144, encoder: rankTable(HF.kimi, KIMI) },
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Xiaomi MiMo / Tencent Hy — exact, except Hy4 until its weights ship.
+    // Xiaomi MiMo / Tencent Hy — exact.
     // ─────────────────────────────────────────────────────────────────────────
     // Xiaomi routed mimo-v2.5-pro to mimo-v2.6-pro, and mimo-v2.5 to
     // mimo-v2.6-flash, from 2026-10-14, and retired both names on 2026-10-21
@@ -664,20 +670,20 @@ export const MODELS: ModelInfo[] = [
 
     // `hunyuan-hy3` was never a Tencent id — it appears on none of their model
     // tables, on either the international or the China site. The real ids are
-    // `hy4` and `hy3`, and Tencent publishes a "Maximum Input (Tokens)" column
-    // separately from the context window: 960k and 192k, where k is 1024 (the
-    // China docs write Hy4's window as "1024k", and 960k + 64k of output
-    // closes exactly to it).
+    // `hy4`, `hy4-flash` and `hy3`, and Tencent publishes a "Maximum Input
+    // (Tokens)" column separately from the context window: 960k for both Hy4
+    // models and 192k for Hy3, where k is 1024 (the China docs write Hy4's
+    // window as "1024k", and 960k + 64k of output closes exactly to it).
+    // "Hy4 flash" is Tencent's own spelling, on both sites.
     //
-    // Hy4 left preview on 2026-11-04 with image understanding added, and its
-    // weights are promised "in the coming days", so it is estimated with its
-    // preview's measured ratio, HY4_UNPUBLISHED. Tencent took hy4-preview
-    // offline on 2026-12-07 and switched its requests to hy4
+    // Hy4 left preview on 2026-11-04 with image understanding added. Tencent
+    // took hy4-preview offline on 2026-12-07 and switched its requests to hy4
     // (cloud.tencent.com/announce/detail/2559), so it is aliased there. Hy3
     // goes offline on 2026-12-30, Beijing time, its calls switched to Hy4
-    // Flash: it stays until then, and goes, aliased there, at the first
+    // flash: it stays until then, and goes, aliased there, at the first
     // refresh after.
-    { id: 'hy4', label: 'Hy4', provider: 'Tencent', contextLimit: 983_040, encoder: { kind: 'heuristic', charsPerToken: HY4_UNPUBLISHED } },
+    { id: 'hy4', label: 'Hy4', provider: 'Tencent', contextLimit: 983_040, encoder: hf(HF.hy4, 3.6) },
+    { id: 'hy4-flash', label: 'Hy4 flash', provider: 'Tencent', contextLimit: 983_040, encoder: hf(HF.hy4, 3.6) },
     { id: 'hy3', label: 'Hy3', provider: 'Tencent', contextLimit: 196_608, encoder: hf(HF.hunyuan, 3.6) },
 ];
 
