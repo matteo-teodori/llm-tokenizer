@@ -527,7 +527,7 @@
     "test": "vscode-test --label stable",
     "pretest:floor": "npm run pretest",
     "test:floor": "vscode-test --label floor",
-    "release": "npm run package && vsce package --no-dependencies",
+    "release": "vsce package --no-dependencies",
     "compile-tests": "node scripts/clean.mjs .test-out && tsc -p tsconfig.test.json"
   },
   "devDependencies": {
