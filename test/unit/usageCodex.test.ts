@@ -5,13 +5,14 @@ import * as os from 'os';
 import * as path from 'path';
 import * as zlib from 'zlib';
 
-import { CODEX_ROWS_SINCE, readRollout, rolloutsAt, walkRollouts } from '../../src/usage/codex';
+import { CODEX_KEYS_SINCE, CODEX_ROWS_SINCE, readRollout, rolloutsAt, walkRollouts } from '../../src/usage/codex';
 import { UNRECORDED_MODEL } from '../../src/usage/modelIds';
 import { importSources, importUnderLease } from '../../src/usage/importer';
 import { PARSER_VERSION, eachLineOfZstd } from '../../src/usage/lines';
 import { queryReport } from '../../src/usage/queries';
 import { resolveCodexRoots } from '../../src/usage/roots';
 import type { ReadResult } from '../../src/usage/readers';
+import type { SessionOwner } from '../../src/usage/types';
 import { UsageStore, loadSqlite } from '../../src/usage/store';
 import type { TranscriptFile } from '../../src/usage/transcripts';
 
@@ -352,6 +353,244 @@ suite('usage Codex rollouts', () => {
         assert.deepStrictEqual([review.sessionId, review.kind], [ROOT, 'subagent']);
         const fork = await read(rollout([meta(0, { forked_from_id: PARENT }), context(1, 'gpt-5.5'), record(2, 1)], '019a0000-0000-7000-8000-000000000006'));
         assert.deepStrictEqual([fork.sessionId, fork.kind], [THREAD, 'main']);
+    });
+
+    /** ChatGPT users and a workspace, as Codex writes their ids: a user's mixed in case. */
+    const USER_A = 'user-Q7mV2xK9aBcD3eFg4HiJ5kLm';
+    const USER_B = 'user-Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2';
+    const WORKSPACE = '5f0e8a1c-2b3d-4e5f-8a9b-0c1d2e3f4a5b';
+    /** A session_meta's creator, from Codex 0.157: a user, and the workspace selected then. */
+    const creator = (user: string, workspace: string | null = WORKSPACE) => ({ creator_user_id: user, ...(workspace ? { creator_account_id: workspace } : {}) });
+    /** A snapshot with the plan the server names, a window at 100% and the refusal named, or quiet. */
+    const snapshot = (plan: string, reached = false) => ({
+        limit_id: 'codex',
+        primary: { used_percent: reached ? 100 : 10, window_minutes: 300, resets_at: 1_794_000_000 },
+        secondary: null,
+        spend_control_reached: null,
+        rate_limit_reached_type: reached ? 'rate_limit_reached' : null,
+        plan_type: plan,
+    });
+    const refusal = (second: number) =>
+        line(second, 'event_msg', { type: 'task_complete', turn_id: 'refused', last_agent_message: null, error: { message: 'You have hit your usage limit.', codex_error_info: 'usage_limit_exceeded' } });
+
+    test("a thread's responses and limits are its creator's: the ChatGPT user and workspace its first session_meta names, as written, kept from one read to the next", async () => {
+        const A: SessionOwner = { accountUuid: USER_A, organizationUuid: WORKSPACE };
+        const file = rollout([meta(0, creator(USER_A)), context(1, 'gpt-5.5'), record(2, 1), tokenCount(3, usage(1), usage(1), snapshot('plus', true))]);
+        const first = await read(file);
+        assert.deepStrictEqual([first.requests.map(r => r.owner), first.limitHits.map(h => h.owner)], [[A], [A]]);
+        // Read on from the checkpoint: the first line is behind it, its creator kept with the reader's state.
+        fs.appendFileSync(file, record(10, 2) + refusal(11));
+        const next = await read(file, first.checkpoint);
+        assert.deepStrictEqual([next.restarted, next.requests.map(r => [r.requestId, r.owner]), next.limitHits.map(h => h.owner)], [null, [['resp_2', A]], [A]]);
+    });
+
+    test("a fork's copy of its parent's history, the parent's first line and plan included, changes neither its creator nor its plan", async () => {
+        const result = await read(
+            rollout([
+                meta(0, { forked_from_id: PARENT, ...creator(USER_B) }),
+                meta(0, { id: PARENT, session_id: PARENT, ...creator(USER_A) }),
+                context(0.01, 'gpt-5.5'),
+                tokenCount(0.02, sum(1), usage(1), snapshot('pro')),
+                // The child's own, after a pause, on a total of its own.
+                tokenCount(9, usage(2), usage(2), snapshot('plus')),
+            ]),
+        );
+        const B = { accountUuid: USER_B, organizationUuid: WORKSPACE };
+        assert.deepStrictEqual([result.requests.map(r => r.owner), result.plan], [[B], { owner: B, plan: 'plus', ts: Date.parse(at(9)) }]);
+    });
+
+    test("a subagent counts in its root's session under its own creator, the login it was started with", async () => {
+        const spawned = meta(0, { session_id: ROOT, source: { subagent: { thread_spawn: { parent_thread_id: PARENT, depth: 1 } } }, ...creator(USER_B, null) });
+        const result = await read(rollout([spawned, context(1, 'gpt-5.5'), record(2, 1)]));
+        assert.deepStrictEqual(result.requests.map(r => [r.sessionId, r.owner]), [[ROOT, { accountUuid: USER_B, organizationUuid: null }]]);
+    });
+
+    test("a thread stopped before its first response reports no plan: an account's is its newest thread's that used it, whatever order its files are read in", async function () {
+        if (!sqlite) {
+            this.skip();
+        }
+        // An older thread that answered, on Plus; a newer one, on Pro, stopped before its first response.
+        const used = rollout([meta(0, creator(USER_A)), context(1, 'gpt-5.5'), record(2, 1), tokenCount(3, usage(1), usage(1), snapshot('plus'))], THREAD, path.join('sessions', '2026', '11', '10'));
+        const stopped = [
+            meta(100, { id: PARENT, session_id: PARENT, ...creator(USER_A) }),
+            context(101, 'gpt-5.5'),
+            tokenCount(102, null, null, snapshot('pro')),
+            line(103, 'event_msg', { type: 'turn_aborted', turn_id: 'a', reason: 'interrupted' }),
+        ];
+        const newer = rollout(stopped, PARENT, path.join('sessions', '2026', '11', '20'));
+        assert.deepStrictEqual([(await read(newer)).plan, (await read(used)).plan?.plan], [undefined, 'plus']);
+        // Read after the thread that used the account, and before it, from an archive.
+        const plans = async (history: string) => {
+            const opened = UsageStore.open(sqlite, path.join(home, history, 'usage.sqlite'));
+            assert.strictEqual(opened.status, 'ready');
+            if (opened.status !== 'ready') {
+                return [];
+            }
+            try {
+                await importSources(opened.store, [{ provider: 'codex', roots: [home] }]);
+                return [...opened.store.accountPlans('codex')];
+            } finally {
+                opened.store.close();
+            }
+        };
+        const key = `${USER_A}/${WORKSPACE}`;
+        assert.deepStrictEqual(await plans('history-after'), [[key, 'plus']]);
+        fs.rmSync(newer);
+        rollout(stopped, PARENT, 'archived_sessions');
+        assert.deepStrictEqual(await plans('history-before'), [[key, 'plus']]);
+    });
+
+    test("a thread resumed under another login stays its creator's, as Codex records no other, and keeps its first plan", async () => {
+        const result = await read(
+            rollout([
+                meta(0, creator(USER_A)),
+                context(1, 'gpt-5.5'),
+                record(2, 1),
+                tokenCount(3, usage(1), usage(1), snapshot('plus')),
+                // A resume writes no session_meta: the file goes on under another login, of another plan.
+                context(60, 'gpt-5.5'),
+                record(61, 2),
+                tokenCount(62, sum(1, 2), usage(2), snapshot('team')),
+            ]),
+        );
+        assert.deepStrictEqual([result.requests.map(r => r.owner?.accountUuid), result.plan?.plan], [[USER_A, USER_A], 'plus']);
+    });
+
+    test("a thread that names no creator, an API key's or one from before Codex 0.157, is no account's; an id Codex could not have written is none, counted as a bad field", async () => {
+        const none = await read(rollout([meta(0), context(1, 'gpt-5.5'), record(2, 1), tokenCount(3, usage(1), usage(1), snapshot('plus'))]));
+        assert.deepStrictEqual([none.requests.map(r => r.owner), none.plan], [[null], undefined]);
+        const cases: [Record<string, unknown>, SessionOwner | null, string[]][] = [
+            [{ creator_user_id: 'user/../x', creator_account_id: WORKSPACE }, null, ['bad-field:creator_user_id']],
+            [{ creator_user_id: 'user-"x', creator_account_id: WORKSPACE }, null, ['bad-field:creator_user_id']],
+            [{ creator_user_id: '-user', creator_account_id: WORKSPACE }, null, ['bad-field:creator_user_id']],
+            [{ creator_user_id: `u${'x'.repeat(100)}` }, null, ['bad-field:creator_user_id']],
+            [{ creator_user_id: 42 }, null, ['bad-field:creator_user_id']],
+            // A workspace with no user names no one.
+            [{ creator_account_id: WORKSPACE }, null, []],
+            // A user with no workspace, or with one Codex could not have written, is that user alone.
+            [{ creator_user_id: USER_A }, { accountUuid: USER_A, organizationUuid: null }, []],
+            [{ creator_user_id: USER_A, creator_account_id: null }, { accountUuid: USER_A, organizationUuid: null }, []],
+            [{ creator_user_id: USER_A, creator_account_id: 'ws\\x' }, { accountUuid: USER_A, organizationUuid: null }, ['bad-field:creator_account_id']],
+            // The longest Codex could write, as written.
+            [{ creator_user_id: `u${'x'.repeat(99)}` }, { accountUuid: `u${'x'.repeat(99)}`, organizationUuid: null }, []],
+        ];
+        for (const [i, [fields, owner, bad]] of cases.entries()) {
+            const result = await read(rollout([meta(0, fields), context(1, 'gpt-5.5'), record(2, 1)], `019a0000-0000-7000-8000-0000000001${String(i).padStart(2, '0')}`));
+            assert.deepStrictEqual(
+                [result.requests.map(r => r.owner), [...result.malformed.keys()].filter(k => k.startsWith('bad-field:creator'))],
+                [[owner], bad],
+                JSON.stringify(fields).slice(0, 80),
+            );
+        }
+    });
+
+    test("a thread's plan is the first its own snapshots report: never a copy's, never unknown", async () => {
+        const result = await read(
+            rollout([
+                meta(0, { forked_from_id: PARENT, ...creator(USER_A) }),
+                meta(0, { id: PARENT, session_id: PARENT }),
+                tokenCount(0.01, sum(1), usage(1), snapshot('pro')),
+                tokenCount(9, usage(2), usage(2), snapshot('unknown')),
+                tokenCount(10, sum(2, 3), usage(3), snapshot('plus')),
+                tokenCount(11, sum(2, 3, 4), usage(4), snapshot('team')),
+            ]),
+        );
+        assert.deepStrictEqual(result.plan, { owner: { accountUuid: USER_A, organizationUuid: WORKSPACE }, plan: 'plus', ts: Date.parse(at(10)) });
+    });
+
+    test("an import gives each response its thread's account and keeps each account's plan; Codex's accounts are numbered by first use, apart from Claude Code's", async function () {
+        if (!sqlite) {
+            this.skip();
+        }
+        const SECOND = '019a0000-0000-7000-8000-000000000002';
+        rollout([meta(0, creator(USER_A)), context(1, 'gpt-5.5'), record(2, 1), tokenCount(3, usage(1), usage(1), snapshot('prolite'))]);
+        rollout([meta(5, { id: SECOND, session_id: SECOND, ...creator(USER_B, null) }), context(6, 'gpt-5.5'), record(7, 2, SECOND)], SECOND);
+        rollout([meta(8, { id: ROOT, session_id: ROOT }), context(9, 'gpt-5.5'), record(10, 3, ROOT)], ROOT);
+        const opened = UsageStore.open(sqlite, path.join(home, 'history', 'usage.sqlite'));
+        assert.strictEqual(opened.status, 'ready');
+        if (opened.status !== 'ready') {
+            return;
+        }
+        const store = opened.store;
+        try {
+            await importSources(store, [{ provider: 'codex', roots: [home] }]);
+            store.transaction(() => store.numberAccounts('codex'));
+            const report = queryReport(store, { range: 'coverage', zone: 'UTC', workspaceFolders: null, now: Date.UTC(2026, 10, 6), platform: process.platform });
+            const keyA = `codex:${USER_A}/${WORKSPACE}`;
+            const keyB = `codex:${USER_B}/`;
+            assert.deepStrictEqual(report.accountsSeen.map(a => [a.key, a.ordinal, a.plan, a.sessions]), [
+                [keyA, 1, 'prolite', 1],
+                [keyB, 2, null, 1],
+                ['codex:none', null, null, 1],
+            ]);
+            assert.deepStrictEqual(report.accounts.map(a => [a.key, a.provider, a.totals.output]), [
+                ['codex:none', 'codex', counted(3).output],
+                [keyB, 'codex', counted(2).output],
+                [keyA, 'codex', counted(1).output],
+            ]);
+            assert.deepStrictEqual(store.accountNumbers('claude-code'), new Map());
+            // An account is chosen by its key, its agent's requests alone.
+            const chosen = queryReport(store, { range: 'coverage', zone: 'UTC', workspaceFolders: null, now: Date.UTC(2026, 10, 6), platform: process.platform, account: keyB });
+            assert.deepStrictEqual([chosen.totals.output, chosen.sessions.map(s => s.sessionId)], [counted(2).output, [SECOND]]);
+        } finally {
+            store.close();
+        }
+    });
+
+    test("what 2.5.0's parser read is read again whole where its rollout still is, each response and limit now with its thread's account; a rollout removed since keeps its rows, as Not recorded", async function () {
+        if (!sqlite) {
+            this.skip();
+        }
+        const lines = (who: Record<string, unknown>) => [meta(0, who), context(1, 'gpt-5.5'), record(2, 1), tokenCount(3, usage(1), usage(1), snapshot('plus', true))];
+        // As 2.5.0 read it: its creator not read, as from a thread that names none.
+        const file = rollout(lines({}));
+        const removed = rollout([meta(0, { id: PARENT, session_id: PARENT }), context(1, 'gpt-5.5'), record(2, 2, PARENT)], PARENT);
+        const opened = UsageStore.open(sqlite, path.join(home, 'history', 'usage.sqlite'));
+        assert.strictEqual(opened.status, 'ready');
+        if (opened.status !== 'ready') {
+            return;
+        }
+        const store = opened.store;
+        const codex = [{ provider: 'codex' as const, roots: [home] }];
+        try {
+            await importSources(store, codex);
+            // As 2.5.0 left them: rows and a limit with no account, checkpointed by its parser, 7.
+            const reals = [file, removed].map(f => fs.realpathSync(f));
+            store.transaction(() => {
+                const rows = [...store.requests()];
+                for (const real of reals) {
+                    const read = store.getFile('codex', real);
+                    assert.ok(read);
+                    store.deleteRequestsFromFile('codex', real);
+                    store.putFile({ ...read, parserVersion: CODEX_ROWS_SINCE - 1 });
+                }
+                store.upsertRequests(rows.map(r => ({ ...r, parserVersion: CODEX_ROWS_SINCE - 1 })));
+            });
+            // The thread's first line as Codex wrote it; and the other rollout, removed since.
+            fs.writeFileSync(file, lines(creator(USER_A)).join(''));
+            fs.rmSync(removed);
+            const state = () => ({
+                rows: [...store.requests()].map(r => [r.requestId, r.owner?.accountUuid ?? null, r.parserVersion]).sort(),
+                limits: store.limitHits().map(h => [h.sessionId, h.owner?.accountUuid ?? null]),
+                sessions: store.sessions().map(s => s.sessionId).sort(),
+                checkpoints: reals.map(real => store.getFile('codex', real)?.parserVersion),
+            });
+            const older = CODEX_ROWS_SINCE - 1;
+            assert.deepStrictEqual(state(), { rows: [['resp_1', null, older], ['resp_2', null, older]], limits: [[THREAD, null]], sessions: [PARENT, THREAD].sort(), checkpoints: [older, older] });
+            // The next pass of every file, as a window running this version makes: the rollout still there read again whole, nothing else forgotten.
+            const summary = await importUnderLease(store, codex, 'window-a');
+            assert.deepStrictEqual([summary?.files, summary?.read], [1, 1]);
+            assert.deepStrictEqual(state(), {
+                rows: [['resp_1', USER_A, PARSER_VERSION], ['resp_2', null, older]],
+                limits: [[THREAD, USER_A]],
+                sessions: [PARENT, THREAD].sort(),
+                checkpoints: [PARSER_VERSION, older],
+            });
+            const again = await importUnderLease(store, codex, 'window-a');
+            assert.deepStrictEqual([again?.read, again?.unchanged], [0, 1]);
+        } finally {
+            store.close();
+        }
     });
 
     test('a refusal at a usage limit is a hit of the window that was full, once though its snapshot comes twice; a workspace limit is named as such', async () => {
@@ -1048,6 +1287,119 @@ suite('usage Codex rollouts', () => {
         }
     });
 
+    test('a limit an older parser counted where its read ended is withdrawn when this one reads the file again from its start and finds the response it was the headers of; one no response followed stays', async function () {
+        if (!sqlite) {
+            this.skip();
+        }
+        const window = (percent: number) => ({ primary: { used_percent: percent, window_minutes: 300, resets_in_seconds: 2900 }, secondary: null });
+        // Each a response's headers at 100%, the file's last line, as 2.5.0 read it.
+        const head = (id: string) => [meta(0, { id, session_id: id, cli_version: '0.66.0' }), context(1, 'gpt-5.1-codex'), tokenCount(5, sum(1), usage(1), window(97)), context(10, 'gpt-5.1-codex'), tokenCount(11, sum(1), usage(1), window(100))];
+        const answered = rollout(head(THREAD));
+        const refused = rollout(head(PARENT), PARENT);
+        const opened = UsageStore.open(sqlite, path.join(home, 'history', 'usage.sqlite'));
+        assert.strictEqual(opened.status, 'ready');
+        if (opened.status !== 'ready') {
+            return;
+        }
+        const store = opened.store;
+        const codex = [{ provider: 'codex' as const, roots: [home] }];
+        try {
+            await importSources(store, codex);
+            assert.deepStrictEqual(store.limitHits().map(h => h.sessionId).sort(), [PARENT, THREAD].sort());
+            // As 2.5.0 left them, each checkpointed by its parser; then one's response comes.
+            store.transaction(() => {
+                for (const file of [answered, refused]) {
+                    const real = fs.realpathSync(file);
+                    const checkpoint = store.getFile('codex', real);
+                    assert.ok(checkpoint);
+                    store.putFile({ ...checkpoint, parserVersion: CODEX_ROWS_SINCE - 1 });
+                }
+            });
+            fs.appendFileSync(answered, tokenCount(15, sum(1, 2), usage(2), window(100)));
+            const summary = await importUnderLease(store, codex, 'window-a');
+            assert.strictEqual(summary?.read, 2);
+            assert.deepStrictEqual(store.limitHits().map(h => [h.sessionId, h.timestamp]), [[PARENT, Date.parse(at(11))]]);
+        } finally {
+            store.close();
+        }
+    });
+
+    test('a limit a read counted where it ended is withdrawn when the record, cut back before it, is read again from its start and holds it no more', async function () {
+        if (!sqlite) {
+            this.skip();
+        }
+        const window = (percent: number) => ({ primary: { used_percent: percent, window_minutes: 300, resets_in_seconds: 2900 }, secondary: null });
+        const head = [meta(0, { cli_version: '0.66.0' }), context(1, 'gpt-5.1-codex'), tokenCount(5, sum(1), usage(1), window(97)), context(10, 'gpt-5.1-codex'), tokenCount(11, sum(1), usage(1), window(100))];
+        const file = rollout(head);
+        const opened = UsageStore.open(sqlite, path.join(home, 'history', 'usage.sqlite'));
+        assert.strictEqual(opened.status, 'ready');
+        if (opened.status !== 'ready') {
+            return;
+        }
+        const store = opened.store;
+        try {
+            await importSources(store, [{ provider: 'codex', roots: [home] }]);
+            assert.deepStrictEqual(store.limitHits().map(h => h.timestamp), [Date.parse(at(11))]);
+            fs.writeFileSync(file, head.slice(0, 3).join(''));
+            const summary = await importSources(store, [{ provider: 'codex', roots: [home] }]);
+            assert.deepStrictEqual([summary.restarted, store.limitHits()], [1, []]);
+        } finally {
+            store.close();
+        }
+    });
+
+    test('a limit a read counted where it ended is withdrawn when the rollout, its response come since, is next read where Codex moved it: archived, or compressed', async function () {
+        if (!sqlite) {
+            this.skip();
+        }
+        const window = (percent: number) => ({ primary: { used_percent: percent, window_minutes: 300, resets_in_seconds: 2900 }, secondary: null });
+        const head = [meta(0, { cli_version: '0.66.0' }), context(1, 'gpt-5.1-codex'), tokenCount(5, sum(1), usage(1), window(97)), context(10, 'gpt-5.1-codex'), tokenCount(11, sum(1), usage(1), window(100))];
+        const codex = [{ provider: 'codex' as const, roots: [home] }];
+        for (const move of ['archived', 'compressed', 'archived, and read there by 2.5.0'] as const) {
+            for (const folder of ['sessions', 'archived_sessions']) {
+                fs.rmSync(path.join(home, folder), { recursive: true, force: true });
+            }
+            const file = rollout(head);
+            const opened = UsageStore.open(sqlite, path.join(home, `history-${move.length}`, 'usage.sqlite'));
+            assert.strictEqual(opened.status, 'ready');
+            if (opened.status !== 'ready') {
+                return;
+            }
+            const store = opened.store;
+            try {
+                await importSources(store, codex);
+                assert.deepStrictEqual(store.limitHits().map(h => h.timestamp), [Date.parse(at(11))], move);
+                // The response comes, and Codex moves the rollout before the next read.
+                fs.appendFileSync(file, tokenCount(15, sum(1, 2), usage(2), window(100)));
+                if (move === 'compressed') {
+                    fs.writeFileSync(`${file}.zst`, zlib.zstdCompressSync(fs.readFileSync(file)));
+                    fs.rmSync(file);
+                } else {
+                    fs.mkdirSync(path.join(home, 'archived_sessions'), { recursive: true });
+                    const archived = path.join(home, 'archived_sessions', path.basename(file));
+                    fs.renameSync(file, archived);
+                    if (move !== 'archived') {
+                        // As 2.5.0 left it, having read it there whole, the limit kept: its checkpoint its parser's, nothing left to settle.
+                        await importSources(store, codex);
+                        const real = fs.realpathSync(archived);
+                        const read = store.getFile('codex', real);
+                        assert.ok(read);
+                        store.transaction(() => {
+                            store.putFile({ ...read, parserVersion: CODEX_ROWS_SINCE - 1, readerState: null });
+                            store.insertLimitHits([{ provider: 'codex', uuid: `${THREAD}:${Date.parse(at(11))}`, sessionId: THREAD, timestamp: Date.parse(at(11)), limitType: 'five_hour', resetsAt: null }]);
+                        });
+                        assert.strictEqual(store.limitHits().length, 1);
+                    }
+                }
+                await importUnderLease(store, codex, 'window-a');
+                assert.deepStrictEqual(store.limitHits(), [], `${move}: the headers' limit stayed`);
+                assert.deepStrictEqual([...store.requests()].map(tokensOf), [counted(1), counted(2)], move);
+            } finally {
+                store.close();
+            }
+        }
+    });
+
     test('a full window read where reads end, twice in one request, is the one limit a whole read finds, or none', async function () {
         if (!sqlite) {
             this.skip();
@@ -1145,9 +1497,10 @@ suite('usage Codex rollouts', () => {
             const checkpoint = store.getFile('codex', fs.realpathSync(plain));
             assert.deepStrictEqual([checkpoint?.parserVersion, checkpoint?.kind, typeof checkpoint?.readerState], [PARSER_VERSION, 'main', 'string']);
             const report = queryReport(store, { range: 'coverage', zone: 'UTC', workspaceFolders: null, now: Date.UTC(2026, 10, 6), platform: process.platform });
+            // A thread from before Codex named its creator: its agent's Not recorded.
             assert.deepStrictEqual(
-                [report.sessions.map(s => [s.provider, s.sessionId]), report.totals.output, report.accounts.length],
-                [[['codex', THREAD]], counted(1).output + counted(2).output, 0],
+                [report.sessions.map(s => [s.provider, s.sessionId]), report.totals.output, report.accounts.map(a => a.key)],
+                [[['codex', THREAD]], counted(1).output + counted(2).output, ['codex:none']],
             );
             // Read again, nothing changes.
             const again = await importSources(store, [{ provider: 'codex', roots: [home] }]);
@@ -1157,7 +1510,7 @@ suite('usage Codex rollouts', () => {
         }
     });
 
-    test("a pass of every file that reads Codex forgets what a parser older than CODEX_ROWS_SINCE read of its rollouts, compressed or compressed since, limits and compactions too, and reads them again whole; a pass of named files, or one with Codex's reading off, leaves it as it is, and Claude Code's rows stay", async function () {
+    test("a pass of every file that reads Codex forgets what a parser older than CODEX_KEYS_SINCE read of its rollouts, compressed or compressed since, limits and compactions too, and reads them again whole; a pass of named files, or one with Codex's reading off, leaves it as it is, and Claude Code's rows stay", async function () {
         if (!sqlite) {
             this.skip();
         }
@@ -1187,7 +1540,7 @@ suite('usage Codex rollouts', () => {
             // since. And Claude Code's, which stay: a request, the checkpoint
             // 2.4.0 left of a transcript removed since, a session, a limit and a
             // compaction.
-            const older = CODEX_ROWS_SINCE - 1;
+            const older = CODEX_KEYS_SINCE - 1;
             const gone = real.slice(0, -'.zst'.length);
             const removed = path.join(claude, 'projects', 'p', 'removed.jsonl');
             store.transaction(() => {
@@ -1270,14 +1623,14 @@ suite('usage Codex rollouts', () => {
                     wrote = true;
                     const [row] = [...store.requests()];
                     store.transaction(() => {
-                        store.putFile({ ...checkpoint, path: second, parserVersion: CODEX_ROWS_SINCE - 1 });
-                        store.upsertRequests([{ ...row, messageId: `r:${PARENT}:resp_older`, requestId: 'resp_older', sessionId: PARENT, file: second, parserVersion: CODEX_ROWS_SINCE - 1 }]);
+                        store.putFile({ ...checkpoint, path: second, parserVersion: CODEX_KEYS_SINCE - 1 });
+                        store.upsertRequests([{ ...row, messageId: `r:${PARENT}:resp_older`, requestId: 'resp_older', sessionId: PARENT, file: second, parserVersion: CODEX_KEYS_SINCE - 1 }]);
                     });
                 }
                 return Promise.resolve();
             };
             const during = await importUnderLease(store, codex, 'window-a', { filesPerYield: 1, pause });
-            assert.deepStrictEqual([wrote, during?.read, during?.unchanged, store.getFile('codex', second)?.parserVersion], [true, 1, 1, CODEX_ROWS_SINCE - 1]);
+            assert.deepStrictEqual([wrote, during?.read, during?.unchanged, store.getFile('codex', second)?.parserVersion], [true, 1, 1, CODEX_KEYS_SINCE - 1]);
             const next = await importUnderLease(store, codex, 'window-a');
             assert.deepStrictEqual([next?.read, rows()], [
                 2,

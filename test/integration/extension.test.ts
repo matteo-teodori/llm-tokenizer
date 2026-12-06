@@ -326,12 +326,9 @@ suite('extension', () => {
             assert.deepStrictEqual(settingsChangeEffects(changed(key)), { rescan: false, download: false, usage: true, usagePanel: false }, key);
         }
         // A name given to an account only changes what the panel shows: no import.
-        assert.deepStrictEqual(settingsChangeEffects(changed('llm-tokenizer.claudeCodeAccountNames')), {
-            rescan: false,
-            download: false,
-            usage: false,
-            usagePanel: true,
-        });
+        for (const key of ['llm-tokenizer.claudeCodeAccountNames', 'llm-tokenizer.codexAccountNames']) {
+            assert.deepStrictEqual(settingsChangeEffects(changed(key)), { rescan: false, download: false, usage: false, usagePanel: true }, key);
+        }
         assert.deepStrictEqual(settingsChangeEffects(changed('editor.fontSize')), {
             rescan: false,
             download: false,

@@ -4,10 +4,10 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 
 import { logoIcon } from '../../src/logo';
-import { emptyTotals } from '../../src/usage/aggregate';
+import { emptyTotals, localMinute } from '../../src/usage/aggregate';
 import type { ImportSummary } from '../../src/usage/importer';
-import { UsagePanel, openUsageSettings } from '../../src/usage/panel';
-import type { PanelFragments } from '../../src/usage/render';
+import { UsagePanel, exportName, openUsageSettings } from '../../src/usage/panel';
+import { detailId, type PanelFragments } from '../../src/usage/render';
 import { buildReport, type RangeKey, type UsageReport } from '../../src/usage/report';
 import type { Reading, UsageService } from '../../src/usage/usageService';
 
@@ -27,6 +27,8 @@ function fakePanel() {
     const messages = new vscode.EventEmitter<unknown>();
     const pages: string[] = [];
     const posted: PanelFragments[] = [];
+    /** Every message posted, as posted: updates, and the details of rows opened. */
+    const raw: { type: string; details?: Record<string, string> }[] = [];
     /** The number of the page's last account choice each post carried back. */
     const choices: (number | undefined)[] = [];
     let gone = false;
@@ -39,9 +41,12 @@ function fakePanel() {
             set html(value: string) {
                 pages.push(value);
             },
-            postMessage: (message: { type: string; fragments: PanelFragments; choice?: number }) => {
-                posted.push(message.fragments);
-                choices.push(message.choice);
+            postMessage: (message: { type: string; fragments: PanelFragments; choice?: number; details?: Record<string, string> }) => {
+                raw.push(message);
+                if (message.type === 'data') {
+                    posted.push(message.fragments);
+                    choices.push(message.choice);
+                }
                 return Promise.resolve(true);
             },
             onDidReceiveMessage: messages.event,
@@ -60,7 +65,7 @@ function fakePanel() {
         panel.visible = visible;
         viewState.fire({ webviewPanel: panel as unknown as vscode.WebviewPanel });
     };
-    return { panel, pages, posted, choices, setVisible, send: (message: unknown) => messages.fire(message), disposed: () => gone };
+    return { panel, pages, posted, raw, choices, setVisible, send: (message: unknown) => messages.fire(message), disposed: () => gone };
 }
 
 /** The service as the panel uses it; `counts` records each use. */
@@ -236,7 +241,9 @@ suite('usage panel', () => {
             project: { kind: 'root' as const, path: '/repo' },
             label: 'repo',
             accounts: ['none'],
+            accountsSince: [9e15],
             moreAccounts: 0,
+            projectKey: 'root:/repo',
             firstTs: 9e15,
             lastTs: 9e15,
             activeMs: 0,
@@ -275,7 +282,7 @@ suite('usage panel', () => {
 
     test('its range, scope, account and the reader\'s zone are kept for the next time it opens', async () => {
         const { service, fake } = fakeService();
-        fake.report = quietReport({ accountsSeen: [{ key: 'none', owner: null, sessions: 1, firstTs: 1, lastTs: 1, ordinal: null, organizationOrdinal: null, organizations: 0 }] });
+        fake.report = quietReport({ accountsSeen: [{ key: 'none', owner: null, sessions: 1, firstTs: 1, lastTs: 1, ordinal: null, organizationOrdinal: null, organizations: 0, plan: null }] });
         UsagePanel.show(context, service, log);
         page.send({ type: 'ready', zone: 'Asia/Tokyo' });
         page.send({ type: 'setRange', range: '30d' });
@@ -366,8 +373,8 @@ suite('usage panel', () => {
         const { service, fake } = fakeService();
         fake.report = quietReport({
             accountsSeen: [
-                { key: `${id}/`, owner: { accountUuid: id, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1 },
-                { key: 'none', owner: null, sessions: 1, firstTs: 1, lastTs: 2, ordinal: null, organizationOrdinal: null, organizations: 0 },
+                { key: `${id}/`, owner: { accountUuid: id, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: null },
+                { key: 'none', owner: null, sessions: 1, firstTs: 1, lastTs: 2, ordinal: null, organizationOrdinal: null, organizations: 0, plan: null },
             ],
         });
         UsagePanel.show(context, service, log);
@@ -381,11 +388,31 @@ suite('usage panel', () => {
         }
     });
 
+    test("a name given to a Codex account in its settings shows at once", async () => {
+        const user = 'user-Q7mV2xK9aBcD3eFg4HiJ5kLm';
+        const { service, fake } = fakeService();
+        fake.report = quietReport({
+            accountsSeen: [
+                { key: `codex:${user}/`, owner: { accountUuid: user, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: 'plus' },
+                { key: 'codex:none', owner: null, sessions: 1, firstTs: 1, lastTs: 2, ordinal: null, organizationOrdinal: null, organizations: 0, plan: null },
+            ],
+        });
+        UsagePanel.show(context, service, log);
+        await until(() => page.posted.some(p => p.controls.includes('>Account 1 (Plus)</option>')));
+        const config = vscode.workspace.getConfiguration('llm-tokenizer');
+        try {
+            await config.update('codexAccountNames', { [user]: 'Work' }, vscode.ConfigurationTarget.Global);
+            await until(() => page.posted.at(-1)?.controls.includes('>Work (Plus)</option>') === true);
+        } finally {
+            await config.update('codexAccountNames', undefined, vscode.ConfigurationTarget.Global);
+        }
+    });
+
     test('Name… asks for a name and keeps it in the setting by account id; empty takes it out, Escape changes nothing', async () => {
         const id = '0f1e2d3c-4b5a-4968-8776-655443322110';
         const { service, fake } = fakeService();
         fake.report = quietReport({
-            accountsSeen: [{ key: `${id}/`, owner: { accountUuid: id, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1 }],
+            accountsSeen: [{ key: `${id}/`, owner: { accountUuid: id, organizationUuid: null }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: null }],
             accountNames: [{ accountUuid: id, organizationUuid: null, email: 'a@example.com', organizationName: null }],
         });
         const updates: unknown[][] = [];
@@ -427,6 +454,47 @@ suite('usage panel', () => {
         }
     });
 
+    test("Name… on a Codex account keeps its name in Codex's own setting, by its ChatGPT user's id as Codex writes it, case and all", async () => {
+        const user = 'user-Q7mV2xK9aBcD3eFg4HiJ5kLm';
+        const { service, fake } = fakeService();
+        fake.report = quietReport({
+            accountsSeen: [{ key: `codex:${user}/ws`, owner: { accountUuid: user, organizationUuid: 'ws' }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 3, organizationOrdinal: 1, organizations: 1, plan: 'plus' }],
+        });
+        const updates: unknown[][] = [];
+        const asked: vscode.InputBoxOptions[] = [];
+        const answers: (string | undefined)[] = ['  Work ', ''];
+        // Another id that differs in case alone is another user's: kept as it is.
+        let stored: Record<string, unknown> | undefined = { [user.toLowerCase()]: 'Someone else', [user]: 'Old' };
+        const workspace = vscode.workspace as unknown as Record<string, unknown>;
+        const window = vscode.window as unknown as Record<string, unknown>;
+        const originals = { getConfiguration: workspace.getConfiguration, showInputBox: window.showInputBox };
+        workspace.getConfiguration = () => ({
+            get: (key: string) => (key === 'codexAccountNames' ? stored : undefined),
+            inspect: (key: string) => (key === 'codexAccountNames' ? { globalValue: stored } : undefined),
+            update: (key: string, value: unknown, target: unknown) => (
+                updates.push([key, value, target]), (stored = value as Record<string, unknown> | undefined), Promise.resolve()
+            ),
+        });
+        window.showInputBox = (options: vscode.InputBoxOptions) => (asked.push(options), Promise.resolve(answers.shift()));
+        try {
+            UsagePanel.show(context, service, log);
+            await until(() => page.posted.length > 0 || page.pages.length > 1);
+            await settle();
+            page.send({ type: 'nameAccount', account: user, agent: 'codex' });
+            await until(() => updates.length === 1);
+            assert.deepStrictEqual(updates[0], ['codexAccountNames', { [user.toLowerCase()]: 'Someone else', [user]: 'Work' }, vscode.ConfigurationTarget.Global]);
+            assert.strictEqual(asked[0]?.title, 'Name a Codex account');
+            assert.ok(asked[0]?.prompt?.includes('in place of Account 3, beside its plan.'), asked[0]?.prompt);
+            assert.strictEqual(asked[0]?.value, 'Old');
+            page.send({ type: 'nameAccount', account: user, agent: 'codex' });
+            await until(() => updates.length === 2);
+            assert.deepStrictEqual(updates[1], ['codexAccountNames', { [user.toLowerCase()]: 'Someone else' }, vscode.ConfigurationTarget.Global]);
+        } finally {
+            Object.assign(workspace, { getConfiguration: originals.getConfiguration });
+            Object.assign(window, { showInputBox: originals.showInputBox });
+        }
+    });
+
     test("Name… says the name stands in place of the email, beside its organization, never one organization's whole label", async () => {
         const id = '0f1e2d3c-4b5a-4968-8776-655443322110';
         const acme = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
@@ -441,6 +509,7 @@ suite('usage panel', () => {
             ordinal: 2,
             organizationOrdinal: organization,
             organizations: 2,
+            plan: null,
         });
         fake.report = quietReport({
             accountsSeen: [row(acme, 1), row(beta, 2)],
@@ -471,7 +540,7 @@ suite('usage panel', () => {
         const email = `${'x'.repeat(90)}@example.com`;
         const { service, fake } = fakeService();
         fake.report = quietReport({
-            accountsSeen: [{ key: `${id}/${acme}`, owner: { accountUuid: id, organizationUuid: acme }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1 }],
+            accountsSeen: [{ key: `${id}/${acme}`, owner: { accountUuid: id, organizationUuid: acme }, sessions: 1, firstTs: 1, lastTs: 2, ordinal: 1, organizationOrdinal: 1, organizations: 1, plan: null }],
             accountNames: [{ accountUuid: id, organizationUuid: acme, email, organizationName: 'Acme Corp' }],
         });
         const asked: vscode.InputBoxOptions[] = [];
@@ -490,10 +559,88 @@ suite('usage panel', () => {
         }
     });
 
+    test("Export CSV… asks where to save the file, named for what the page showed as it made the text, on the page's day", async () => {
+        const { service } = fakeService();
+        const window = vscode.window as unknown as Record<string, unknown>;
+        const original = window.showSaveDialog;
+        const asked: vscode.SaveDialogOptions[] = [];
+        window.showSaveDialog = (options: vscode.SaveDialogOptions) => (asked.push(options), Promise.resolve(undefined));
+        try {
+            UsagePanel.show(context, service, log);
+            await until(() => page.posted.length > 0 || page.pages.length > 1);
+            // Fourteen hours ahead of UTC and eleven behind: never one day,
+            // whatever this machine's clock says.
+            const zones = ['Pacific/Kiritimati', 'Pacific/Pago_Pago'];
+            const days = zones.map(zone => localMinute(Date.now(), zone).slice(0, 10));
+            page.send({ type: 'setRange', range: '30d' });
+            for (const zone of zones) {
+                page.send({ type: 'ready', zone });
+                page.send({ type: 'export', text: 'day,tokens' });
+                await until(() => asked.length === zones.indexOf(zone) + 1);
+            }
+            // What the page showed, though the panel has gone on to another range since.
+            page.send({ type: 'export', text: 'day,tokens', choice: { range: 'today', scope: 'workspace', agent: 'codex', account: 'all' } });
+            await until(() => asked.length === 3);
+            const all = { range: '30d', scope: 'all', agent: 'all', account: 'all' } as const;
+            assert.deepStrictEqual(
+                asked.map(options => path.basename(options.defaultUri?.path ?? '')),
+                [`${exportName(all, [], days[0])}.csv`, `${exportName(all, [], days[1])}.csv`, `agent-usage-codex-today-workspace-${days[1]}.csv`],
+            );
+        } finally {
+            window.showSaveDialog = original;
+        }
+    });
+
+    test("a row opened is rendered at once from the view last shown, asking the service for nothing; the next update and a page brought back carry it", async () => {
+        const { service, fake, changed } = fakeService();
+        const row = {
+            provider: 'claude-code' as const,
+            sessionId: 'session-9',
+            project: { kind: 'root' as const, path: '/repo' },
+            label: 'repo',
+            accounts: [],
+            accountsSince: [],
+            moreAccounts: 0,
+            projectKey: 'root:/repo',
+            firstTs: Date.UTC(2026, 9, 10, 11),
+            lastTs: Date.UTC(2026, 9, 10, 11),
+            activeMs: 0,
+            totals: emptyTotals(),
+            models: [],
+            compactions: [],
+        };
+        fake.report = quietReport({ sessions: [row] });
+        let reports = 0;
+        const watched = { ...service, report: (...args: Parameters<UsageService['report']>) => (reports++, service.report(...args)) } as unknown as UsageService;
+        UsagePanel.show(context, watched, log);
+        await until(() => page.posted.length > 0);
+        await settle();
+        const asked = reports;
+        const id = detailId('s', 'claude-code\u0000session-9');
+        page.send({ type: 'details', open: [id] });
+        await until(() => page.raw.some(m => m.type === 'details'));
+        const answer = page.raw.find(m => m.type === 'details');
+        assert.deepStrictEqual(Object.keys(answer?.details ?? {}), [id]);
+        assert.ok(answer?.details?.[id]?.includes('<span class="id">session-9</span>'));
+        assert.strictEqual(reports, asked, 'the service was asked again');
+        // Hidden at once, before any update: the page it comes back from has it.
+        page.setVisible(false);
+        // Embedded in its script, as data: its markup escaped for it.
+        assert.ok(page.pages.at(-1)?.includes(`${JSON.stringify(id)}:`) && page.pages.at(-1)?.includes('session-9\\u003c/span'), 'the hidden page has no details of the row open');
+        // Shown again, the next update carries it.
+        page.setVisible(true);
+        changed();
+        await until(() => page.posted.at(-1)?.details[id] !== undefined);
+        // Closed: none.
+        page.send({ type: 'details', open: [] });
+        await until(() => page.raw.filter(m => m.type === 'details').length === 2);
+        assert.deepStrictEqual(page.raw.filter(m => m.type === 'details').at(-1)?.details, {});
+    });
+
     test('each action the page can ask for does what it says, and nothing else', async () => {
-        // Copy and Export write the clipboard, which the editor does not let a
-        // test replace, and which is the developer's own: their messages are
-        // checked by parsePanelMessage's test instead.
+        // Copy writes the clipboard, which the editor does not let a test
+        // replace, and which is the developer's own: its message is checked
+        // by parsePanelMessage's test instead, and Export's file by its own.
         const { service } = fakeService();
         const ran: unknown[][] = [];
         const original = vscode.commands.executeCommand;
@@ -660,14 +807,24 @@ suite('usage panel', () => {
         ]);
     });
 
-    test('an agent chosen is kept, asked for, and Codex chosen takes no account with it: accounts are Claude Code\'s', async () => {
+    test("an agent chosen is kept and asked for; an account is one agent's: another agent chosen drops it, its own keeps it", async () => {
         const { service, fake } = fakeService();
         fake.report = quietReport({ agentsSeen: ['claude-code', 'codex'] });
         const asked: [string | undefined, string | undefined][] = [];
+        // Each agent's sessions that record none are in the history: no filter here is one a Clear took away.
+        const unrecorded = (key: string) => ({ key, owner: null, sessions: 1, firstTs: 1, lastTs: 1, ordinal: null, organizationOrdinal: null, organizations: 0, plan: null });
         const watched = {
             ...service,
             report: (_range: string, _zone: string, _folders: string[] | null, account?: string, agent?: string) => (
-                asked.push([account, agent]), Promise.resolve(quietReport({ agentsSeen: ['claude-code', 'codex'], agent: (agent as 'codex' | undefined) ?? 'all', account: account ?? 'all' }))
+                asked.push([account, agent]),
+                Promise.resolve(
+                    quietReport({
+                        agentsSeen: ['claude-code', 'codex'],
+                        agent: (agent as 'codex' | undefined) ?? 'all',
+                        account: account ?? 'all',
+                        accountsSeen: [unrecorded('none'), unrecorded('codex:none')],
+                    }),
+                )
             ),
         } as unknown as UsageService;
         UsagePanel.show(context, watched, log);
@@ -678,7 +835,7 @@ suite('usage panel', () => {
         assert.deepStrictEqual(asked.at(-1), ['all', 'codex']);
         const kept = context.globalState.get('llm-tokenizer.claudeCodeUsage.panel') as { agent?: string; account?: string };
         assert.deepStrictEqual([kept.agent, kept.account], ['codex', 'all']);
-        // An account chosen on a page from before Codex was, sent late: no filter of Codex's, so none taken.
+        // A Claude Code account chosen on a page from before Codex was, sent late: none of Codex's, so none taken.
         const before = asked.length;
         page.send({ type: 'setAccount', account: 'none', choice: 2 });
         await until(() => asked.length > before);
@@ -686,9 +843,19 @@ suite('usage panel', () => {
         // Its number still goes back with the update, so the page takes the host's value again.
         await until(() => page.choices.at(-1) === 2);
         assert.strictEqual((context.globalState.get('llm-tokenizer.claudeCodeUsage.panel') as { account?: string }).account, 'all');
+        // One of Codex's own is taken, kept beside it, and dropped once Claude Code is chosen.
+        page.send({ type: 'setAccount', account: 'codex:none', choice: 3 });
+        await until(() => asked.some(([account]) => account === 'codex:none'));
+        assert.deepStrictEqual(asked.at(-1), ['codex:none', 'codex']);
+        page.send({ type: 'setAgent', agent: 'all' });
+        await until(() => asked.some(([, agent]) => agent === undefined) && asked.at(-1)?.[1] === undefined);
+        assert.deepStrictEqual(asked.at(-1), ['codex:none', undefined]);
+        page.send({ type: 'setAgent', agent: 'claude-code' });
+        await until(() => asked.at(-1)?.[1] === 'claude-code');
+        assert.deepStrictEqual(asked.at(-1), ['all', 'claude-code']);
     });
 
-    test('an account kept beside Codex, as an older page could keep it, is none once the panel opens again', async () => {
+    test("a Claude Code account kept beside Codex, as an older page could keep it, is none once the panel opens again", async () => {
         await context.globalState.update('llm-tokenizer.claudeCodeUsage.panel', { agent: 'codex', account: 'none' });
         const { service } = fakeService();
         const asked: [string | undefined, string | undefined][] = [];

@@ -455,15 +455,20 @@ function write(store: UsageStore, reader: AgentReader, file: TranscriptFile, res
     if (result.restarted === 'parser') {
         store.deleteRequestsFromFile(provider, file.path);
     }
-    // Each request and limit hit with the owner its own transcript records
-    // before it, where it does; a subagent's records none, and its session's
-    // owner at its time is a report's to take, from every main transcript of
-    // the session, whatever order they are read in.
+    // Each request and limit hit with the owner its own file records:
+    // Claude Code's, the one its main transcript records before it, where it
+    // does; a subagent's records none, and its session's owner at its time
+    // is a report's to take, from every main transcript of the session,
+    // whatever order they are read in. Codex's, the account its thread was
+    // created with, which its first line names.
     const requests = [...dedupe(result.requests).values()];
     store.upsertRequests(requests);
     store.insertCompactions(result.compactions);
     store.insertLimitHits(result.limitHits);
     store.deleteLimitHits(provider, result.withdrawnLimitHits ?? []);
+    if (result.plan) {
+        store.notePlan(provider, result.plan.owner, result.plan.plan, result.plan.ts);
+    }
     if (reader.recordsOwners(file)) {
         store.putOwnerChanges(provider, file.path, file.projectDir, result.ownerChanges, result.firstRequestTs, result.restarted !== null);
         if (result.restarted === null && previous && previous.offset > 0 && reader.searchesOwners(file, previous)) {

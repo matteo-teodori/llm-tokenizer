@@ -10,7 +10,7 @@
 
 import type { MalformedCategory, ReadCheckpoint, Restart } from './lines';
 import { ROWS_SINCE, needsOwnerScan, readTranscript, transcriptsAt, walkProjects, type TranscriptFile } from './transcripts';
-import { CODEX_ROWS_SINCE, isCompressed, readRollout, rolloutsAt, walkRollouts } from './codex';
+import { CODEX_KEYS_SINCE, CODEX_ROWS_SINCE, isCompressed, readRollout, rolloutsAt, walkRollouts } from './codex';
 import type { Compaction, LimitHit, OwnerChange, SessionOwner, TranscriptKind, UsageProvider, UsageRequest } from './types';
 
 /** What reading a file found since its checkpoint. */
@@ -57,6 +57,11 @@ export interface ReadResult {
     firstRequestTs: Map<string, number>;
     /** The newest version of the agent that wrote the lines read. */
     newestVersion: string | null;
+    /**
+     * The plan the file's thread reported first, with the account it was
+     * created with: a Codex rollout's, where it names both (see codex.ts).
+     */
+    plan?: { owner: SessionOwner; plan: string; ts: number };
     /** Claude Code's placeholders for requests that never reached a model, and its API errors: counted, not kept. */
     synthetic: number;
     apiErrors: number;
@@ -147,10 +152,12 @@ export const CODEX_READER: AgentReader = {
     filesAt: rolloutsAt,
     read: (file, previous, progress) => readRollout(file, previous, progress),
     readsWhole: (file, previous) => isCompressed(file) || previous.parserVersion < CODEX_ROWS_SINCE,
-    // Codex records who created a thread, not who made each request in it.
+    // Codex records the account a thread was created with, on its first
+    // line, and every request and limit read carries it: no change of
+    // owner is kept, and none is in force from one read to the next.
     recordsOwners: () => false,
     searchesOwners: () => false,
-    forgetsBefore: CODEX_ROWS_SINCE,
+    forgetsBefore: CODEX_KEYS_SINCE,
 };
 
 const READERS: Record<UsageProvider, AgentReader> = {

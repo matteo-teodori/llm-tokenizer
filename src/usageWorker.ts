@@ -26,7 +26,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { parentPort, workerData } from 'worker_threads';
 
-import { ACCOUNT_PROVIDER, isAccountFilter } from './usage/accounts';
+import { ACCOUNT_AGENTS, isAccountFilter } from './usage/accounts';
 import { isTimeZone } from './usage/aggregate';
 import { readClaudeAccounts } from './usage/claudeAccounts';
 import { importUnderLease, type AgentRoots } from './usage/importer';
@@ -532,9 +532,14 @@ function settleAccounts(store: UsageStore, files: string[], read: 'whole' | 'som
         if (read === 'whole') {
             readThrough = history;
         }
-        // Numbered as the report reads them; the names below are Claude Code's own configuration's.
-        if (read !== 'none' && readThrough === history && store.hasUnnumberedAccounts(ACCOUNT_PROVIDER)) {
-            store.transaction(() => store.numberAccounts(ACCOUNT_PROVIDER));
+        // Each agent's numbered apart, as the report reads them; the names
+        // below are Claude Code's own configuration's: Codex names none.
+        if (read !== 'none' && readThrough === history) {
+            for (const provider of ACCOUNT_AGENTS) {
+                if (store.hasUnnumberedAccounts(provider)) {
+                    store.transaction(() => store.numberAccounts(provider));
+                }
+            }
         }
         const { names } = readClaudeAccounts(files);
         const said = JSON.stringify([store.file, store.storeId(), store.generation(), names]);

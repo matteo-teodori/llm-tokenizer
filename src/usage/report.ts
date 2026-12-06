@@ -7,10 +7,10 @@
  * gathers the rows; the rules are here, and tested here.
  */
 
-import { ACCOUNT_PROVIDER, ALL_ACCOUNTS, NOT_RECORDED, type AccountNumber } from './accounts';
+import { ALL_ACCOUNTS, NOT_RECORDED, accountKey, isNotRecorded, keyAgent, type AccountNumber } from './accounts';
 import { BUCKET_MS, emptyTotals, localDate, mergeTotals, type UsageTotals } from './aggregate';
 import { projectLabel, type ProjectRef } from './projects';
-import type { AccountName } from './store';
+import type { AccountName, AccountUse } from './store';
 import type { BucketSums, Compaction, LimitHit, OwnerSpan, PromptSize, SessionOwner, StoreCoverage, TranscriptKind, UsageProvider } from './types';
 
 /** Today, the last 7 or 30 local days, or everything held. Never "all time". */
@@ -67,6 +67,10 @@ export interface ReportInput {
     accountNames?: AccountName[];
     /** Each account's number, by key, as the history gave it, those with no session left included (see `UsageStore.numberAccounts`). */
     accountNumbers?: ReadonlyMap<string, AccountNumber>;
+    /** Codex's accounts and threads that record none, whatever the range: in how many sessions, and when first and last (see `UsageStore.accountUses`). */
+    codexAccounts?: AccountUse[];
+    /** Each Codex account's plan, by key, where a read reported one (see `UsageStore.notePlan`). */
+    accountPlans?: ReadonlyMap<string, string>;
     /** The keys of the accounts Claude Code is signed in to now. */
     currentAccounts?: string[];
 }
@@ -78,9 +82,9 @@ export interface ReportOptions {
     now: number;
     scope: 'all' | 'workspace';
     /**
-     * One account's requests only, by its key, or NOT_RECORDED's; every
-     * request when absent or ALL_ACCOUNTS. An account is Claude Code's (see
-     * ACCOUNT_PROVIDER): one chosen keeps no other agent's request.
+     * One account's requests only, by its key, or an agent's that record
+     * none; every request when absent or ALL_ACCOUNTS. An account is one
+     * agent's: one chosen keeps no other agent's request.
      */
     account?: string;
     /** One agent's sessions only; every agent's when absent. */
@@ -98,10 +102,17 @@ export interface ModelRow {
 
 export interface ProjectRow {
     project: ProjectRef;
+    /** What groups its sessions: equal for two spellings of one folder (see `ReportSession.projectKey`). */
+    projectKey: string;
     label: string;
     sessions: number;
     totals: UsageTotals;
     models: ModelRow[];
+    /** Each agent's tokens in it, the most first. */
+    agents: { provider: UsageProvider; processed: number }[];
+    /** The accounts its requests were made with, the most tokens first, at most MAX_PROJECT_ACCOUNTS; `moreAccounts` counts the rest. */
+    accounts: { key: string; processed: number }[];
+    moreAccounts: number;
 }
 
 export interface SessionRow {
@@ -112,11 +123,14 @@ export interface SessionRow {
     /**
      * The keys of the accounts its requests in the range were made with (see
      * `accountKey`), the first used first, at most MAX_SESSION_ACCOUNTS;
-     * `moreAccounts` counts the rest. None for another agent's session than
-     * ACCOUNT_PROVIDER's.
+     * `moreAccounts` counts the rest. A Codex session's are its threads'.
      */
     accounts: string[];
+    /** When each of `accounts` was first used in the range, in its order. */
+    accountsSince: number[];
     moreAccounts: number;
+    /** Its project's key (see `ProjectRow.projectKey`). */
+    projectKey: string;
     firstTs: number | null;
     lastTs: number | null;
     /** Its time between requests in the range, pauses over ACTIVE_PAUSE_MS left out: see `activeTime`. */
@@ -128,17 +142,20 @@ export interface SessionRow {
 
 /**
  * An account's requests in the range: an account and organization, by key,
- * or those of Claude Code's sessions that record none. Another agent's are
- * in no row (see ACCOUNT_PROVIDER).
+ * or those of an agent's sessions that record none.
  */
 export interface AccountRow {
     key: string;
+    /** The agent whose account it is. */
+    provider: UsageProvider;
     owner: SessionOwner | null;
     sessions: number;
     totals: UsageTotals;
     models: ModelRow[];
     /** The projects its sessions in the range began in, the most processed first, at most `MAX_ACCOUNT_PROJECTS`. */
     projects: string[];
+    /** The same, with its tokens in each, at most `MAX_ACCOUNT_DETAIL_PROJECTS`: what its details list. */
+    projectTotals: { label: string; processed: number }[];
 }
 
 /** An account in the whole history, whatever the range: what the account filter offers, and when it was used. */
@@ -159,15 +176,14 @@ export interface AccountSeen {
     organizationOrdinal: number | null;
     /** How many organizations the account has in the history, numbered or not yet: past one, an unnamed one is told by its number. */
     organizations: number;
+    /** A Codex account's plan, as the newest of its threads reported it first; null where none did, and for Claude Code's. */
+    plan: string | null;
 }
 
 /** The hits of one limit window: one agent's, of one limit type and one reset time, on one account. */
 export interface LimitWindow {
     provider: UsageProvider;
-    /**
-     * The account that hit it, by key: a limit is an account's. Null for an
-     * agent whose accounts are not told apart (see ACCOUNT_PROVIDER).
-     */
+    /** The account that hit it, by key: a limit is an account's. Null for an agent whose accounts the panel does not tell apart. */
     account: string | null;
     limitType: string;
     resetsAt: number | null;
@@ -225,15 +241,16 @@ export interface UsageReport {
      */
     agentsSeen: UsageProvider[];
     /**
-     * In the range, by processed; the sessions with no recorded owner in one
-     * row of their own. Claude Code's alone (see ACCOUNT_PROVIDER).
+     * In the range, by processed; each agent's sessions with no recorded
+     * owner in one row of their own.
      */
     accounts: AccountRow[];
     /**
-     * Every Claude Code account in the history, whatever the range and scope, by number;
-     * those with no owner last. Capped, as the lists are, at the accounts
-     * with the most sessions, and those every other list and the filter
-     * name, so that each has its label.
+     * Every account in the history of the agent chosen, or of every agent,
+     * whatever the range and scope: by agent, then by number, each agent's
+     * with no owner last. Capped, as the lists are, at the accounts with the
+     * most sessions, and those every other list and the filter name, so that
+     * each has its label.
      */
     accountsSeen: AccountSeen[];
     /** The names Claude Code's configuration gave accounts, and which it is signed in to now. */
@@ -271,6 +288,10 @@ const MAX_DAY_MODELS = 5_000;
 const MAX_LIMIT_WINDOWS = 200;
 /** An account's projects named, to tell it by. */
 export const MAX_ACCOUNT_PROJECTS = 3;
+/** An account's projects its details list, with their tokens. */
+export const MAX_ACCOUNT_DETAIL_PROJECTS = 10;
+/** A project's accounts its details list, with their tokens. */
+export const MAX_PROJECT_ACCOUNTS = 5;
 /**
  * The accounts listed, and those the filter offers. Real histories hold a
  * few; one transcript whose records named a new account for each of
@@ -357,12 +378,18 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
 
     const sessionsById = new Map(input.sessions.map(s => [sessionKey(s.provider, s.sessionId), s]));
     const account = options.account ?? ALL_ACCOUNTS;
-    // The account requests were made with, by key: the one they record, else
-    // their session's at their time, and its first owner before any; the
-    // sessions' that record none, NOT_RECORDED. Null for another agent's than
-    // the one whose accounts are told apart: they are no account's.
+    // The account requests were made with, by key. Claude Code's: the one
+    // they record, else their session's at their time, and its first owner
+    // before any; the sessions' that record none, NOT_RECORDED. Codex's: the
+    // one their thread was created with, never their session's, as a
+    // subagent began under another login is that one's; the threads' that
+    // name none, CODEX_NOT_RECORDED. Null for an agent this build does not
+    // read, which no report shows.
     const accountOf = (provider: UsageProvider, owner: SessionOwner | null | undefined, session: ReportSession | undefined, ts: number) => {
-        if (provider !== ACCOUNT_PROVIDER) {
+        if (provider === 'codex') {
+            return { owner: owner ?? null, key: accountKey(owner, 'codex') };
+        }
+        if (provider !== 'claude-code') {
             return { owner: null, key: null };
         }
         const made = owner ?? (session ? ownerAt(session.owners, ts) : null);
@@ -379,7 +406,10 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
     const kinds = new Map<TranscriptKind, UsageTotals>();
     const efforts = new Map<string | null, UsageTotals>();
     const dayModels = new Map<string, DayModelRow>();
-    const projects = new Map<string, { row: ProjectRow; sessionIds: Set<string>; models: Map<string, ModelRow> }>();
+    const projects = new Map<
+        string,
+        { row: ProjectRow; sessionIds: Set<string>; models: Map<string, ModelRow>; agents: Map<UsageProvider, number>; accounts: Map<string, number> }
+    >();
     // Sessions by `sessionKey`, here and below: one id can be two agents'.
     const sessions = new Map<string, { row: SessionRow; models: Map<string, ModelRow> }>();
     const accounts = new Map<string, { row: AccountRow; sessionIds: Set<string>; models: Map<string, ModelRow>; projects: Map<string, number> }>();
@@ -430,21 +460,27 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
         let p = projects.get(projectKey);
         if (!p) {
             p = {
-                row: { project, label: projectLabel(project), sessions: 0, totals: emptyTotals(), models: [] },
+                row: { project, projectKey, label: projectLabel(project), sessions: 0, totals: emptyTotals(), models: [], agents: [], accounts: [], moreAccounts: 0 },
                 sessionIds: new Set(),
                 models: new Map(),
+                agents: new Map(),
+                accounts: new Map(),
             };
             projects.set(projectKey, p);
         }
         p.row.totals = mergeTotals(p.row.totals, t);
         p.sessionIds.add(key);
         addModel(p.models, modelKey, sums, t);
+        p.agents.set(sums.provider, (p.agents.get(sums.provider) ?? 0) + t.processed);
+        if (accountKey !== null) {
+            p.accounts.set(accountKey, (p.accounts.get(accountKey) ?? 0) + t.processed);
+        }
 
         if (accountKey !== null) {
             let a = accounts.get(accountKey);
             if (!a) {
                 a = {
-                    row: { key: accountKey, owner, sessions: 0, totals: emptyTotals(), models: [], projects: [] },
+                    row: { key: accountKey, provider: sums.provider, owner, sessions: 0, totals: emptyTotals(), models: [], projects: [], projectTotals: [] },
                     sessionIds: new Set(),
                     models: new Map(),
                     projects: new Map(),
@@ -470,7 +506,9 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
                     project,
                     label: projectLabel(project),
                     accounts: [],
+                    accountsSince: [],
                     moreAccounts: 0,
+                    projectKey,
                     firstTs: session?.firstTs ?? null,
                     lastTs: session?.lastTs ?? null,
                     activeMs: 0,
@@ -494,11 +532,17 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
         }
     }
 
-    const projectRows = [...projects.values()].map(({ row, sessionIds, models: m }) => ({
-        ...row,
-        sessions: sessionIds.size,
-        models: byProcessed([...m.values()]),
-    }));
+    const projectRows = [...projects.values()].map(({ row, sessionIds, models: m, agents: g, accounts: a }) => {
+        const byTokens = [...a].sort(([x, p], [y, q]) => q - p || compareText(x, y));
+        return {
+            ...row,
+            sessions: sessionIds.size,
+            models: byProcessed([...m.values()]),
+            agents: [...g].sort(([x, p], [y, q]) => q - p || compareText(x, y)).map(([provider, processed]) => ({ provider, processed })),
+            accounts: byTokens.slice(0, MAX_PROJECT_ACCOUNTS).map(([key, processed]) => ({ key, processed })),
+            moreAccounts: Math.max(0, byTokens.length - MAX_PROJECT_ACCOUNTS),
+        };
+    });
     const sessionRows = [...sessions].map(([key, { row, models: m }]) => ({
         ...row,
         ...firstUsed(sessionAccounts.get(key)),
@@ -525,12 +569,16 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
         inRange,
     );
     const accountRows = [...accounts.values()]
-        .map(({ row, sessionIds, models: m, projects: p }) => ({
-            ...row,
-            sessions: sessionIds.size,
-            models: byProcessed([...m.values()]),
-            projects: [...p].sort(([x, a], [y, b]) => b - a || compareText(x, y)).slice(0, MAX_ACCOUNT_PROJECTS).map(([name]) => name),
-        }))
+        .map(({ row, sessionIds, models: m, projects: p }) => {
+            const byTokens = [...p].sort(([x, a], [y, b]) => b - a || compareText(x, y));
+            return {
+                ...row,
+                sessions: sessionIds.size,
+                models: byProcessed([...m.values()]),
+                projects: byTokens.slice(0, MAX_ACCOUNT_PROJECTS).map(([name]) => name),
+                projectTotals: byTokens.slice(0, MAX_ACCOUNT_DETAIL_PROJECTS).map(([label, processed]) => ({ label, processed })),
+            };
+        })
         .sort((a, b) => b.totals.processed - a.totals.processed || compareText(a.key, b.key));
     const listedSessions = sessionRows
         .sort((a, b) => b.totals.processed - a.totals.processed || (b.lastTs ?? 0) - (a.lastTs ?? 0) || compareText(a.sessionId, b.sessionId) || compareText(a.provider, b.provider))
@@ -545,9 +593,17 @@ export function buildReport(input: ReportInput, options: ReportOptions): UsageRe
         ...listedSessions.flatMap(s => s.accounts),
         ...listedWindows.flatMap(w => (w.account === null ? [] : [w.account])),
     ]);
-    const seenRows = numbered(accountsSeen(input.sessions.filter(s => s.provider === ACCOUNT_PROVIDER)), input.accountNumbers).sort(
-        (a, b) => b.sessions - a.sessions || bySeenOrder(a, b),
-    );
+    // The agent chosen's accounts, or every agent's: Claude Code's from its
+    // sessions' owners, Codex's from what its rows record.
+    const seenAgent = (provider: UsageProvider) => options.agent === undefined || options.agent === provider;
+    const seenRows = numbered(
+        [
+            ...(seenAgent('claude-code') ? accountsSeen(input.sessions.filter(s => s.provider === 'claude-code')) : []),
+            ...(seenAgent('codex') ? codexSeen(input.codexAccounts ?? []) : []),
+        ],
+        input.accountNumbers,
+        input.accountPlans,
+    ).sort((a, b) => b.sessions - a.sessions || bySeenOrder(a, b));
     const seenKept = seenRows.filter((a, i) => i < MAX_ACCOUNTS_SEEN || named.has(a.key));
 
     return {
@@ -705,10 +761,10 @@ export function ownerAt(owners: readonly OwnerSpan[], ts: number): SessionOwner 
     return owners[low - 1]?.owner ?? owners[0]?.owner ?? null;
 }
 
-/** A session's accounts, by when each was first used in the range: the first few, and how many more. */
-function firstUsed(used: Map<string, number> | undefined): { accounts: string[]; moreAccounts: number } {
-    const keys = [...(used ?? [])].sort(([x, a], [y, b]) => a - b || compareText(x, y)).map(([key]) => key);
-    return { accounts: keys.slice(0, MAX_SESSION_ACCOUNTS), moreAccounts: Math.max(0, keys.length - MAX_SESSION_ACCOUNTS) };
+/** A session's accounts, by when each was first used in the range: the first few, with when, and how many more. */
+function firstUsed(used: Map<string, number> | undefined): { accounts: string[]; accountsSince: number[]; moreAccounts: number } {
+    const kept = [...(used ?? [])].sort(([x, a], [y, b]) => a - b || compareText(x, y)).slice(0, MAX_SESSION_ACCOUNTS);
+    return { accounts: kept.map(([key]) => key), accountsSince: kept.map(([, since]) => since), moreAccounts: Math.max(0, (used?.size ?? 0) - MAX_SESSION_ACCOUNTS) };
 }
 
 /**
@@ -743,7 +799,7 @@ function accountsSeen(sessions: ReportSession[]): AccountSeen[] {
     const counted = new Map<string, string>();
     const note = (owner: SessionOwner | null, session: string, from: number | null, to: number | null) => {
         const key = owner ? keyOf(owner) : NOT_RECORDED;
-        const a = seen.get(key) ?? { key, owner, sessions: 0, firstTs: null, lastTs: null, ordinal: null, organizationOrdinal: null, organizations: 0 };
+        const a = seen.get(key) ?? { key, owner, sessions: 0, firstTs: null, lastTs: null, ordinal: null, organizationOrdinal: null, organizations: 0, plan: null };
         if (counted.get(key) !== session) {
             counted.set(key, session);
             a.sessions++;
@@ -795,18 +851,40 @@ function accountsSeen(sessions: ReportSession[]): AccountSeen[] {
 }
 
 /**
- * `seen` with the numbers the history gave its accounts. One a pass has
- * found and not numbered yet has none until it has: shown by the first
- * digits of its id, never by a number the pass might not give it, as an
- * account first used earlier in a file read later would take its place.
+ * Codex's accounts in the history, and its threads that name none, as its
+ * rows record them: a session counts for each account one of its threads
+ * was created with, from its first request or limit to its last.
  */
-function numbered(seen: AccountSeen[], stored: ReadonlyMap<string, AccountNumber> | undefined): AccountSeen[] {
+function codexSeen(uses: readonly AccountUse[]): AccountSeen[] {
+    return uses.map(u => ({
+        key: accountKey(u.owner, 'codex'),
+        owner: u.owner,
+        sessions: u.sessions,
+        firstTs: u.firstTs,
+        lastTs: u.lastTs,
+        ordinal: null,
+        organizationOrdinal: null,
+        organizations: 0,
+        plan: null,
+    }));
+}
+
+/**
+ * `seen` with the numbers the history gave its accounts, and Codex's plans.
+ * One a pass has found and not numbered yet has none until it has: shown by
+ * the first digits of its id, never by a number the pass might not give
+ * it, as an account first used earlier in a file read later would take its
+ * place. An account is its key up to its slash, its agent's name included,
+ * so that two agents' are never one.
+ */
+function numbered(seen: AccountSeen[], stored: ReadonlyMap<string, AccountNumber> | undefined, plans?: ReadonlyMap<string, string>): AccountSeen[] {
     const numbers = stored ?? new Map<string, AccountNumber>();
+    const accountOf = (key: string) => key.slice(0, key.indexOf('/'));
     // An account's organizations: those the history numbered, and those not numbered yet.
     const organizations = new Map<string, Set<string>>();
     const add = (key: string) => {
-        const accountUuid = key.slice(0, key.indexOf('/'));
-        organizations.set(accountUuid, (organizations.get(accountUuid) ?? new Set()).add(key));
+        const account = accountOf(key);
+        organizations.set(account, (organizations.get(account) ?? new Set()).add(key));
     };
     [...numbers.keys()].forEach(add);
     seen.filter(a => a.owner !== null).forEach(a => add(a.key));
@@ -814,14 +892,16 @@ function numbered(seen: AccountSeen[], stored: ReadonlyMap<string, AccountNumber
         ...a,
         ordinal: numbers.get(a.key)?.ordinal ?? null,
         organizationOrdinal: numbers.get(a.key)?.organization ?? null,
-        organizations: a.owner ? (organizations.get(a.owner.accountUuid)?.size ?? 1) : 0,
+        organizations: a.owner ? (organizations.get(accountOf(a.key))?.size ?? 1) : 0,
+        plan: plans?.get(a.key) ?? null,
     }));
 }
 
-/** By number, one account's organizations by theirs, and the sessions with no owner last. */
+/** By agent, then by number, one account's organizations by theirs, and each agent's sessions with no owner last. */
 function bySeenOrder(a: AccountSeen, b: AccountSeen): number {
     return (
-        Number(a.key === NOT_RECORDED) - Number(b.key === NOT_RECORDED) ||
+        AGENT_ORDER.indexOf(keyAgent(a.key)) - AGENT_ORDER.indexOf(keyAgent(b.key)) ||
+        Number(isNotRecorded(a.key)) - Number(isNotRecorded(b.key)) ||
         (a.ordinal ?? Infinity) - (b.ordinal ?? Infinity) ||
         (a.organizationOrdinal ?? Infinity) - (b.organizationOrdinal ?? Infinity) ||
         (a.firstTs ?? Infinity) - (b.firstTs ?? Infinity) ||

@@ -5,15 +5,23 @@ import * as path from 'path';
 
 import {
     ALL_ACCOUNTS,
+    CODEX_NOT_RECORDED,
     NOT_RECORDED,
+    PLAN_NAMES,
     accountKey,
     accountLabels,
+    codexGivenNames,
+    codexNameReplaces,
     givenNames,
     isAccountFilter,
     isAccountId,
     isAccountKey,
+    isCodexAccountId,
+    isNotRecorded,
+    keyAgent,
     nameReplaces,
     numberAccounts,
+    planName,
     showable,
     skeleton,
     type AccountSeen,
@@ -340,6 +348,105 @@ suite('usage accounts: keys and labels', () => {
         assert.deepStrictEqual(givenNames({ [A.toUpperCase()]: ' Work ', [B]: '', [C]: 7, 'not-an-id': 'X' }), { [A]: 'Work' });
         assert.deepStrictEqual(givenNames(['Work']), {});
         assert.deepStrictEqual(givenNames('Work'), {});
+    });
+});
+
+suite("usage accounts: Codex's", () => {
+    const USER = 'user-Q7mV2xK9aBcD3eFg4HiJ5kLm';
+    const WORKSPACE = '5f0e8a1c-2b3d-4e5f-8a9b-0c1d2e3f4a5b';
+    const WORKSPACE_2 = '6a1f9b2d-3c4e-4f50-9b8a-1d2e3f4a5b6c';
+    const codexSeen = (accountUuid: string | null, organizationUuid: string | null, plan: string | null, ordinal: number | null = 1, organization: number | null = 1, organizations = 1): AccountSeen => {
+        const owner = accountUuid === null ? null : { accountUuid, organizationUuid };
+        return {
+            key: accountKey(owner, 'codex'),
+            owner,
+            firstTs: 0,
+            ordinal: owner ? ordinal : null,
+            organizationOrdinal: owner ? organization : null,
+            organizations: owner ? organizations : 0,
+            plan,
+        };
+    };
+
+    test("a Codex key is its agent's, its user and workspace as written; never one of Claude Code's, whatever its ids", () => {
+        assert.strictEqual(accountKey({ accountUuid: USER, organizationUuid: WORKSPACE }, 'codex'), `codex:${USER}/${WORKSPACE}`);
+        assert.strictEqual(accountKey({ accountUuid: USER, organizationUuid: null }, 'codex'), `codex:${USER}/`);
+        assert.strictEqual(accountKey(null, 'codex'), CODEX_NOT_RECORDED);
+        // A Codex user whose id reads as a Claude account's is still Codex's.
+        assert.notStrictEqual(accountKey({ accountUuid: A, organizationUuid: null }, 'codex'), accountKey({ accountUuid: A, organizationUuid: null }));
+        for (const key of [`codex:${USER}/${WORKSPACE}`, `codex:${USER}/`, CODEX_NOT_RECORDED, `codex:${A}/`]) {
+            assert.ok(isAccountKey(key) && isAccountFilter(key) && keyAgent(key) === 'codex', key);
+        }
+        assert.deepStrictEqual([keyAgent(`${A}/`), keyAgent(NOT_RECORDED), isNotRecorded(NOT_RECORDED), isNotRecorded(CODEX_NOT_RECORDED), isNotRecorded(`codex:${USER}/`)], [
+            'claude-code',
+            'claude-code',
+            true,
+            true,
+            false,
+        ]);
+        // What no reader of Codex's keeps: a slash, a quote, a backslash, a lead dash, past 100 characters, no user.
+        for (const bad of ['codex:', 'codex:/', `codex:${USER}`, `codex:${USER}/a/b`, 'codex:user"x/', 'codex:user\\x/', 'codex:-user/', `codex:u${'x'.repeat(100)}/`, 'CODEX:none']) {
+            assert.ok(!isAccountKey(bad), bad);
+        }
+        assert.ok(isCodexAccountId(USER) && isCodexAccountId(A) && !isCodexAccountId(`${USER}/`) && !isCodexAccountId('_proto') && !isCodexAccountId(''));
+        // A user Codex calls none is a user: its key has a slash, which no agent's Not recorded has.
+        assert.ok(isAccountKey('codex:none/') && !isNotRecorded('codex:none/'));
+    });
+
+    test("Codex's labels are Account N, or the name you give its user, with its plan as Codex names it; a second workspace by its number where the plan does not tell it; one not numbered yet by its user's id", () => {
+        const labels = (seen: AccountSeen[], given: Record<string, string> = {}) => [...accountLabels(seen, [], {}, codexGivenNames(given))].map(([key, l]) => [key, l.label, l.organization, l.named]);
+        assert.deepStrictEqual(labels([codexSeen(USER, WORKSPACE, 'prolite'), codexSeen(null, null, null)]), [
+            [CODEX_NOT_RECORDED, 'Not recorded', null, false],
+            [`codex:${USER}/${WORKSPACE}`, 'Account 1 (Pro 100)', 'Pro 100', false],
+        ]);
+        // Two workspaces of one user: told by their plans; of one plan, by their numbers too; with none, by number alone.
+        const two = (planA: string | null, planB: string | null) =>
+            labels([codexSeen(USER, WORKSPACE, planA, 2, 1, 2), codexSeen(USER, WORKSPACE_2, planB, 2, 2, 2)]).map(([, label]) => label);
+        assert.deepStrictEqual(two('plus', 'team'), ['Account 2 (Plus)', 'Account 2 (Business)']);
+        assert.deepStrictEqual(two('plus', 'plus'), ['Account 2 (Plus, workspace 1)', 'Account 2 (Plus, workspace 2)']);
+        assert.deepStrictEqual(two(null, 'plus'), ['Account 2 (workspace 1)', 'Account 2 (Plus)']);
+        // Two words Codex has for one plan are one plan, as shown: told apart by number, not by their ids' digits.
+        assert.deepStrictEqual(two('team', 'self_serve_business_usage_based'), ['Account 2 (Business, workspace 1)', 'Account 2 (Business, workspace 2)']);
+        assert.deepStrictEqual(two('enterprise', 'business'), ['Account 2 (Enterprise, workspace 1)', 'Account 2 (Enterprise, workspace 2)']);
+        // Labels still alike, told apart by their ids' digits: a missing workspace said as Codex would say it.
+        const alike = labels([codexSeen(USER, WORKSPACE, 'plus'), codexSeen(USER, null, 'plus')]).map(([, label]) => label);
+        assert.deepStrictEqual(alike, ['Account 1 (Plus) · user-Q7m/5f0e8a1c', 'Account 1 (Plus) · user-Q7m/no workspace']);
+        // A name you give stands for the user, beside each workspace's plan; ids are kept as written, case and all.
+        assert.deepStrictEqual(labels([codexSeen(USER, WORKSPACE, 'plus')], { [USER]: ' Work ', [USER.toLowerCase()]: 'Other' }).map(([, label, , named]) => [label, named]), [
+            ['Work (Plus)', true],
+        ]);
+        // Not numbered yet: the first characters of its user's id after user-.
+        assert.deepStrictEqual(labels([codexSeen(USER, null, null, null)]).map(([, label]) => label), ['Account Q7mV2xK9']);
+        // A plan newer than this list, as written; one of Codex's own, as Codex names it.
+        assert.deepStrictEqual([planName('ultra_max'), planName('self_serve_business_prolite'), planName('constructor'), PLAN_NAMES.pro], [
+            'ultra max',
+            'Business Premium',
+            'constructor',
+            'Pro 200',
+        ]);
+    });
+
+    test("Claude Code's labels and Codex's are each told apart among their own: a Codex account is never given digits for reading as a Claude account's", () => {
+        const claude = { key: `${A}/`, owner: { accountUuid: A, organizationUuid: null }, firstTs: 0, ordinal: 1, organizationOrdinal: 1, organizations: 1 };
+        const labels = accountLabels([claude, codexSeen(USER, null, null)], [], {}, {});
+        assert.deepStrictEqual([labels.get(`${A}/`)?.label, labels.get(`codex:${USER}/`)?.label], ['Account 1', 'Account 1']);
+    });
+
+    test("the names you give Codex's accounts are ids as Codex writes them: case kept, nothing else taken, and a lookup finds no inherited name", () => {
+        const names = codexGivenNames({ [USER]: ' Work ', 'user/x': 'X', '': 'Y', constructor: 'Z', [WORKSPACE]: 7, other: '' });
+        assert.deepStrictEqual({ ...names }, { [USER]: 'Work', constructor: 'Z' });
+        assert.strictEqual(Object.getPrototypeOf(names), null);
+        assert.ok(!('toString' in codexGivenNames({})));
+        assert.deepStrictEqual([codexGivenNames(['Work']), codexGivenNames('Work'), codexGivenNames(null)].map(n => ({ ...n })), [{}, {}, {}]);
+        // A user whose id is an inherited name has no name it was not given, whatever object holds the names.
+        for (const given of [codexGivenNames({}), {}, undefined]) {
+            assert.strictEqual(accountLabels([codexSeen('toString', null, null)], [], {}, given).get('codex:toString/')?.label, 'Account 1');
+        }
+        // What a name replaces: its number, or the characters of its id until it has one.
+        assert.deepStrictEqual(
+            [codexNameReplaces(USER, [codexSeen(USER, null, null, 3)]), codexNameReplaces(USER, [codexSeen(USER, null, null, null)]), codexNameReplaces(USER, [])],
+            ['Account 3', 'Account Q7mV2xK9', 'its number'],
+        );
     });
 });
 

@@ -3,7 +3,7 @@
   "displayName": "LLM Tokenizer",
   "description": "Count tokens for 95 AI models directly in your editor — exact wherever a model's tokenizer is published (GPT-5.6 and earlier, Llama, Gemini, DeepSeek, Qwen, Mistral and more), clearly labelled estimates where it is not (Claude, Grok, GPT-6 and a few others).",
   "license": "MIT",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "publisher": "matteoteodori",
   "author": {
     "name": "Matteo Teodori",
@@ -479,7 +479,7 @@
           "type": "boolean",
           "default": false,
           "scope": "machine",
-          "description": "Show how many tokens Codex processed, its command line, its editor extension and its desktop app alike, read from its own session records on this machine: the sessions and archived_sessions folders in ~/.codex, or in CODEX_HOME. Of those records only the lines that count a response's tokens or name its model and effort, where a turn or a review begins and ends, where a history is compacted, the folder a session started in, and the usage limits reached are read; Codex's credentials, configuration, prompt history and databases are never opened. Kept, in the same database as Claude Code's: each response's token counts, model, effort, time, ids and Codex version; the folder each session started in; each session record's path, size, file id, how far it was read and its running totals there; when each compaction happened; and the usage limits reached, with when each resets. Prompts, responses, reasoning and tool output are never kept, and nothing is sent anywhere. The history is kept after Codex deletes or compresses its own records; Clear Agent Usage History removes it."
+          "description": "Show how many tokens Codex processed, its command line, its editor extension and its desktop app alike, read from its own session records on this machine: the sessions and archived_sessions folders in ~/.codex, or in CODEX_HOME. Of those records only the lines that count a response's tokens or name its model and effort, where a turn or a review begins and ends, where a history is compacted, the folder a session started in, the account a thread was created with and the plan Codex reported, and the usage limits reached are read; Codex's credentials, configuration, prompt history and databases are never opened. Kept, in the same database as Claude Code's: each response's token counts, model, effort, time, ids and Codex version; the folder each session started in; the ChatGPT user and workspace each thread was created with, by id, with a number for each and the plan Codex reported; each session record's path, size, file id, how far it was read and its running totals there; when each compaction happened; and the usage limits reached, with when each resets and the account that reached it. Prompts, responses, reasoning and tool output are never kept, and nothing is sent anywhere. The history is kept after Codex deletes or compresses its own records; Clear Agent Usage History removes it."
         },
         "llm-tokenizer.codexDataDirectory": {
           "type": "string",
@@ -496,7 +496,18 @@
             "type": "string",
             "maxLength": 60
           },
-          "markdownDescription": "Names for Claude accounts in the Agent Usage panel, by account id, shown in place of the email Claude Code gives an account, or of `Account 2` where it gave none. Set them with the panel's **Name…** buttons; an account's id is on hover there. They are kept in the Default profile's settings, whichever profile is in use, and Settings Sync leaves them out only while LLM Tokenizer is installed in Default: with it in another profile alone, or in a remote window, add `llm-tokenizer.claudeCodeAccountNames` to `settingsSync.ignoredSettings` to keep them on this machine."
+          "markdownDescription": "Names for Claude accounts in the Agent Usage panel, by account id, shown in place of the email Claude Code gives an account, or of `Account 2` where it gave none. Set them with the panel's **Name…** buttons; an account's id is in its details there. They are kept in the Default profile's settings, whichever profile is in use, and Settings Sync leaves them out only while LLM Tokenizer is installed in Default: with it in another profile alone, or in a remote window, add `llm-tokenizer.claudeCodeAccountNames` to `settingsSync.ignoredSettings` to keep them on this machine."
+        },
+        "llm-tokenizer.codexAccountNames": {
+          "type": "object",
+          "default": {},
+          "scope": "application",
+          "ignoreSync": true,
+          "additionalProperties": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "markdownDescription": "Names for Codex's accounts in the Agent Usage panel, by ChatGPT user id, shown in place of `Account 2`: Codex's records name an account by its ids alone. Set them with the panel's **Name…** buttons; an account's ids are in its details there. They are kept in the Default profile's settings, whichever profile is in use, and Settings Sync leaves them out only while LLM Tokenizer is installed in Default: with it in another profile alone, or in a remote window, add `llm-tokenizer.codexAccountNames` to `settingsSync.ignoredSettings` to keep them on this machine."
         }
       }
     }
@@ -527,7 +538,7 @@
     "@types/vscode": "1.105.0",
     "@vscode/test-cli": "^0.0.15",
     "@vscode/test-electron": "^3.1.0",
-    "@vscode/vsce": "^3.9.2",
+    "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.9.1",
     "gpt-tokenizer": "^4.0.0",

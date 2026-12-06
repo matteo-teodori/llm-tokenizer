@@ -49,7 +49,7 @@ import type {
 } from './types';
 
 /** `PRAGMA user_version` of the schema this code writes. */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 /** How old a lease's heartbeat must be before another window may take it. */
 export const LEASE_TAKEOVER_MS = 20_000;
@@ -185,6 +185,14 @@ export interface AccountName extends SessionOwner {
 }
 
 /** What `latestMainRequest` returns: when, on which model, and the three input counters. */
+/** An account an agent's rows record, or none: in how many sessions, and when first and last (see `UsageStore.accountUses`). */
+export interface AccountUse {
+    owner: SessionOwner | null;
+    sessions: number;
+    firstTs: number;
+    lastTs: number;
+}
+
 export interface LatestRequest {
     timestamp: number;
     model: string;
@@ -490,6 +498,46 @@ END;
 const MIGRATE_TO_4 = OWNER_COLUMNS + OWNER_TABLES;
 
 /**
+ * Version 6: a Codex account's plan, as the newest of its threads reported
+ * it first, and when (see `UsageStore.notePlan`). Additive. Every schema
+ * after 4 that adds to `accounts` adds here, as `completeSchema4` makes the
+ * table again in its version 4 shape, then brings it to this one.
+ */
+const ACCOUNTS_SINCE_4 = `
+ALTER TABLE accounts ADD COLUMN plan TEXT;
+ALTER TABLE accounts ADD COLUMN plan_ts INTEGER;
+`;
+
+/**
+ * Version 6's index of Codex's requests by account, session and time, from
+ * which `CODEX_ACCOUNT_USES` reads them alone, in its order, every report.
+ * Partial, on Codex's rows alone: Claude Code's, most of a history, are not
+ * in it. Led by the agent, so that the planner prefers it to the primary key
+ * with no statistics to tell it how many rows that would read. A statement
+ * of the requests whose `provider = ?` is bound to codex is planned again
+ * with that value, and may take it too, as `usedRowOwners` and Codex's
+ * `coverage` do. Measured on an invented history of 400,000 of Codex's
+ * requests and 200,000 of Claude Code's: 224 ms a report without it, 45 ms
+ * with it, the file 7 to 13% larger, an import 5 to 9% slower.
+ */
+const CODEX_USES_INDEX = "CREATE INDEX IF NOT EXISTS requests_codex_uses ON requests (provider, owner, session_id, ts) WHERE provider = 'codex'";
+
+/**
+ * Index Codex's requests by account, where they are not yet and have their
+ * owners: a history a build of 2.4.0 made before its release wrote may have
+ * none until `completeSchema4` adds them, and one a build of 2.6.0 made
+ * before the index brought to version 6 without it. A look at the schema
+ * alone when it is there.
+ */
+function indexCodexUses(db: DatabaseSync): void {
+    const indexed = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'requests_codex_uses'").get() !== undefined;
+    const owners = (db.prepare('SELECT name FROM pragma_table_info(?)').all('requests') as { name: string }[]).some(column => column.name === 'owner');
+    if (!indexed && owners) {
+        db.exec(CODEX_USES_INDEX);
+    }
+}
+
+/**
  * The first parser that keeps only the owner a request's own transcript
  * records before it, and begins a change of owner only at a use (see
  * PARSER_VERSION in transcripts.ts). A history whose newest parser is older
@@ -556,9 +604,10 @@ function completeSchema4(db: DatabaseSync): void {
             db.exec('DROP TABLE IF EXISTS temp.kept_accounts; DROP TABLE IF EXISTS temp.kept_changes; DROP TABLE IF EXISTS temp.kept_owners');
             if (accounts.size > 0) {
                 const named = accounts.has('named_ts') ? 'named_ts' : accounts.has('seen_ts') ? 'seen_ts' : 'NULL';
+                const plan = accounts.has('plan') ? 'plan, plan_ts' : 'NULL AS plan, NULL AS plan_ts';
                 db.exec(
                     `CREATE TEMP TABLE kept_accounts AS
-                     SELECT ${accounts.has('id') ? 'id' : 'NULL'} AS id, provider, account_uuid, organization_uuid, email, organization_name, ${named} AS named_ts
+                     SELECT ${accounts.has('id') ? 'id' : 'NULL'} AS id, provider, account_uuid, organization_uuid, email, organization_name, ${named} AS named_ts, ${plan}
                      FROM accounts`,
                 );
             }
@@ -578,11 +627,12 @@ function completeSchema4(db: DatabaseSync): void {
                     db.exec(`ALTER TABLE sessions DROP COLUMN ${column}`);
                 }
             }
-            db.exec(OWNER_TABLES);
+            // In version 4's shape, then this schema's: every migration has run by now.
+            db.exec(OWNER_TABLES + ACCOUNTS_SINCE_4);
             if (accounts.size > 0) {
                 db.exec(
-                    `INSERT INTO accounts (id, provider, account_uuid, organization_uuid, email, organization_name, named_ts)
-                     SELECT id, provider, account_uuid, organization_uuid, email, organization_name, named_ts FROM temp.kept_accounts`,
+                    `INSERT INTO accounts (id, provider, account_uuid, organization_uuid, email, organization_name, named_ts, plan, plan_ts)
+                     SELECT id, provider, account_uuid, organization_uuid, email, organization_name, named_ts, plan, plan_ts FROM temp.kept_accounts`,
                 );
             }
             for (const table of ['requests', 'limit_hits']) {
@@ -590,6 +640,8 @@ function completeSchema4(db: DatabaseSync): void {
                     db.exec(`ALTER TABLE ${table} ADD COLUMN owner INTEGER`);
                 }
             }
+            // What version 6 could not index without them.
+            indexCodexUses(db);
             // An account no longer known names no one.
             db.exec('UPDATE requests SET owner = NULL WHERE owner IS NOT NULL AND owner NOT IN (SELECT id FROM accounts)');
             if (changes.size > 0) {
@@ -765,7 +817,11 @@ const DATA_TABLES = ['files', 'read_guards', 'requests', 'paths', 'sessions', 'c
  * request was made with (see MIGRATE_TO_4). Version 5 keeps a reader's own
  * state with a file's checkpoint, what a line before it meant where that
  * gives a later one its meaning, as a Codex rollout's running totals do: a
- * column, null for every file read before, and for Claude Code's.
+ * column, null for every file read before, and for Claude Code's. Version 6
+ * keeps a Codex account's plan, as the newest of its threads reported it
+ * first, and that report's time: two columns, null until a read reports one
+ * (see `notePlan`); and indexes Codex's requests by account (see
+ * `CODEX_USES_INDEX`).
  */
 const MIGRATIONS: Record<number, (db: DatabaseSync) => void> = {
     1: db => db.exec(SCHEMA),
@@ -773,7 +829,19 @@ const MIGRATIONS: Record<number, (db: DatabaseSync) => void> = {
     3: db => db.exec(MIGRATE_TO_3),
     4: db => db.exec(MIGRATE_TO_4),
     5: db => db.exec('ALTER TABLE files ADD COLUMN reader_state TEXT'),
+    6: db => {
+        db.exec(ACCOUNTS_SINCE_4);
+        indexCodexUses(db);
+    },
 };
+
+/**
+ * The agents whose rows record their owners themselves, and no change of
+ * owner: each of Codex's requests and limits carries the account its thread
+ * was created with. Their accounts are numbered by those rows' first use,
+ * where Claude Code's are by its sessions' changes of owner.
+ */
+const OWNERS_ON_ROWS: ReadonlySet<UsageProvider> = new Set(['codex']);
 
 /**
  * The migrations that build a table anew: each is backed up before, and the
@@ -782,6 +850,26 @@ const MIGRATIONS: Record<number, (db: DatabaseSync) => void> = {
  * the history: 174 MB, on the heaviest measured.
  */
 const REBUILDS: ReadonlySet<number> = new Set([3]);
+
+/**
+ * What `UsageStore.accountUses` reads of Codex's: each account's sessions,
+ * first and last use, grouped a session at a time, from `requests_codex_uses`
+ * alone for the requests. Codex is named as written, so that the statement
+ * is planned on that partial index as prepared, whatever it is bound to.
+ * Exported for a test to read its plan.
+ */
+export const CODEX_ACCOUNT_USES = `
+SELECT a.account_uuid, a.organization_uuid, count(DISTINCT p.session_id) AS sessions, min(p.first_ts) AS first_ts, max(p.last_ts) AS last_ts
+FROM (
+    SELECT owner, session_id, min(ts) AS first_ts, max(ts) AS last_ts FROM requests
+    WHERE provider = 'codex' AND ts < :until GROUP BY owner, session_id
+    UNION ALL
+    SELECT owner, session_id, min(ts), max(ts) FROM limit_hits
+    WHERE provider = 'codex' AND ts < :until GROUP BY owner, session_id
+) AS p
+LEFT JOIN accounts a ON a.id = p.owner
+GROUP BY p.owner
+ORDER BY first_ts, a.account_uuid, a.organization_uuid`;
 
 /**
  * The comparator of `accounting.ts`, as the upsert's condition: the incoming
@@ -891,6 +979,11 @@ export class UsageStore {
                 schema = UsageStore.migrate(db, file, schema);
                 if (schema <= SCHEMA_VERSION) {
                     completeSchema4(db);
+                    try {
+                        indexCodexUses(db);
+                    } catch {
+                        // Another window holds the history: the next open makes the index, which only speeds a report.
+                    }
                     return { status: 'ready', store: new UsageStore(db, file, false, now, alive(options)), journal };
                 }
             }
@@ -1714,7 +1807,9 @@ export class UsageStore {
 
     /** Whether some account a request was made with has no number yet: a read, before `numberAccounts` writes. */
     hasUnnumberedAccounts(provider: UsageProvider): boolean {
-        return this.usedAccounts(provider).some(a => a.ordinal === null);
+        // Most passes find every account numbered: a look at the accounts alone says so.
+        const unnumbered = this.db.prepare('SELECT EXISTS (SELECT 1 FROM accounts WHERE provider = ? AND ordinal IS NULL) AS any').get(provider) as { any: number };
+        return unnumbered.any === 1 && this.usedAccounts(provider).some(a => a.ordinal === null);
     }
 
     /**
@@ -1730,6 +1825,9 @@ export class UsageStore {
      * change. As `usedOwners` and `accountsSeen` in report.ts.
      */
     private usedAccounts(provider: UsageProvider): { id: number; owner: SessionOwner; ordinal: number | null }[] {
+        if (OWNERS_ON_ROWS.has(provider)) {
+            return this.usedRowOwners(provider);
+        }
         return this.db
             .prepare(
                 `SELECT a.id, a.ordinal, a.account_uuid, a.organization_uuid,
@@ -1751,6 +1849,79 @@ export class UsageStore {
             )
             .all({ provider })
             .map(row => ({ id: row.id as number, owner: ownerOf(row), ordinal: row.ordinal as number | null }));
+    }
+
+    /**
+     * Every account an agent's requests and limits record they were made
+     * with, as Codex's rows do, with when it was first used, by first use.
+     */
+    private usedRowOwners(provider: UsageProvider): { id: number; owner: SessionOwner; ordinal: number | null }[] {
+        return this.db
+            .prepare(
+                `SELECT a.id, a.ordinal, a.account_uuid, a.organization_uuid, min(u.ts) AS first_used
+                 FROM (
+                     SELECT owner, min(ts) AS ts FROM requests WHERE provider = :provider AND owner IS NOT NULL GROUP BY owner
+                     UNION ALL
+                     SELECT owner, min(ts) AS ts FROM limit_hits WHERE provider = :provider AND owner IS NOT NULL GROUP BY owner
+                 ) AS u
+                 JOIN accounts a ON a.id = u.owner
+                 GROUP BY a.id
+                 ORDER BY first_used, a.account_uuid, a.organization_uuid`,
+            )
+            .all({ provider })
+            .map(row => ({ id: row.id as number, owner: ownerOf(row), ordinal: row.ordinal as number | null }));
+    }
+
+    /**
+     * Each account an agent's requests and limits before `until` record they
+     * were made with, as Codex's rows do, and those that record none, as
+     * null: in how many sessions, and when first and last. What the report
+     * lists Codex's accounts by, whatever the range: none for an agent whose
+     * rows record no account of their own.
+     */
+    accountUses(provider: UsageProvider, until: number): AccountUse[] {
+        if (provider !== 'codex') {
+            return [];
+        }
+        return this.db
+            .prepare(CODEX_ACCOUNT_USES)
+            .all({ until })
+            .map(row => ({
+                owner: row.account_uuid === null ? null : ownerOf(row),
+                sessions: row.sessions as number,
+                firstTs: row.first_ts as number,
+                lastTs: row.last_ts as number,
+            }));
+    }
+
+    /**
+     * Keep `plan` as the plan of `owner`, one of `provider`'s accounts, where
+     * the thread that reported it at `ts` is newer than the one that reported
+     * the plan kept: whatever the order files are read in, an account's is
+     * its newest thread's first, of the threads that used it, as only those
+     * report one (see `readRollout`). Only an account a request or limit
+     * recorded has a row to keep it in: a plan alone names no account used,
+     * and would leave one never numbered. Call inside `transaction`, after
+     * the same read's requests and limits are stored.
+     */
+    notePlan(provider: UsageProvider, owner: SessionOwner, plan: string, ts: number): void {
+        this.assertWritable();
+        this.db
+            .prepare(
+                `UPDATE accounts SET plan = :plan, plan_ts = :ts
+                 WHERE provider = :provider AND account_uuid = :account AND organization_uuid = :organization AND (plan_ts IS NULL OR plan_ts < :ts)`,
+            )
+            .run({ plan, ts, provider, account: owner.accountUuid, organization: owner.organizationUuid ?? '' });
+    }
+
+    /** Each of an agent's accounts' plans, by key (see `accountKey`), where a read reported one. */
+    accountPlans(provider: UsageProvider): Map<string, string> {
+        return new Map(
+            this.db
+                .prepare('SELECT account_uuid, organization_uuid, plan FROM accounts WHERE provider = ? AND plan IS NOT NULL')
+                .all(provider)
+                .map(row => [`${row.account_uuid as string}/${row.organization_uuid as string}`, row.plan as string]),
+        );
     }
 
     /** Each of an agent's accounts' numbers, by key (see `accountKey`), those with no session left included. */
@@ -2104,7 +2275,9 @@ export class UsageStore {
      * than `parser` checkpointed any: the pass that follows reads each file
      * again whole, into a history with nothing of the agent's, as a first
      * import does (see `AgentReader.forgetsBefore`). For an agent that
-     * records no owners, as Codex. A history whose newest parser is older has
+     * records no change of owner, as Codex. Its accounts stay, with their
+     * numbers and plans: an account read again keeps its number. A history
+     * whose newest parser is older has
      * every checkpoint at one; a history already at it has one only where a
      * window not yet updated wrote after this history was brought to it, and
      * no pass has read that file since. The rows of a file removed since go

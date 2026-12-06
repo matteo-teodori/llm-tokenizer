@@ -346,7 +346,7 @@ ${breakdown('By language', view.byLanguage, 'Everything is one language.')}
     <div class="toolbar">
         <input id="filter" type="search" placeholder="Filter by path…" aria-label="Filter files by path">
         <button id="copy" type="button">Copy</button>
-        <button id="csv" type="button">Export CSV</button>
+        <button id="csv" type="button">Export CSV…</button>
     </div>
     <table>
         <thead>
@@ -471,6 +471,8 @@ ${PAGE_TEXT_HELPERS}
         vscode.postMessage({
             command: 'export',
             text: rows.map(r => r.map(csv).join(',')).join('\\n'),
+            // The file is dated by the reader's day, which a remote host's clock may not keep.
+            zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         });
     });
 

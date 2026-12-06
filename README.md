@@ -50,7 +50,7 @@ Stop copying and pasting into web calculators. Get precise counts right where yo
 - **Selection Counting**: Count only the text you highlighted
 - **Runs off the UI thread**: Tokenizing happens in a worker thread, so the editor never blocks
 - **Persistent Preferences**: Your model choice is remembered
-- **Agent usage (optional, off by default)**: how many tokens Claude Code and Codex processed, by day, project, session and model, and Claude Code's by account, read from their own records on your machine. See [Agent Usage](#agent-usage).
+- **Agent usage (optional, off by default)**: how many tokens Claude Code and Codex processed, by day, account, project, session and model, read from their own records on your machine. See [Agent Usage](#agent-usage).
 
 ### 🔒 Privacy
 **Your code never leaves your machine.** There is no telemetry and no network
@@ -74,6 +74,7 @@ session records, on this machine, and sends nothing anywhere.
 - `llm-tokenizer.claudeCodeAccountNames`: Names of your own for Claude accounts in Agent Usage, by account id (set with **Name…**)
 - `llm-tokenizer.enableCodexUsage`: Read Codex's session records to show its usage (off by default)
 - `llm-tokenizer.codexDataDirectory`: Codex's home folder, when `CODEX_HOME` is set where the editor does not see it
+- `llm-tokenizer.codexAccountNames`: Names of your own for Codex's accounts in Agent Usage, by ChatGPT user id (set with **Name…**)
 
 ## Supported Models
 
@@ -146,7 +147,7 @@ Open Settings (Ctrl/Cmd+,) and search for "LLM Tokenizer":
 - **Ignore Gitignored Files**: exclude `.gitignore` matches from counts (on by default)
 - **Enable Project Scan**: turn off workspace-wide counting on very large repositories
 - **Download Tokenizers**: allow the one-time download that makes counts exact
-- **Enable Claude Code Usage**, **Claude Code Data Directory**, **Show Claude Code Usage in Status Bar**, **Claude Code Account Names**, **Enable Codex Usage** and **Codex Data Directory**: see [Agent Usage](#agent-usage)
+- **Enable Claude Code Usage**, **Claude Code Data Directory**, **Show Claude Code Usage in Status Bar**, **Claude Code Account Names**, **Enable Codex Usage**, **Codex Data Directory** and **Codex Account Names**: see [Agent Usage](#agent-usage)
 
 ### Context Warnings
 - **Normal**: under 80% of the model's usable input limit
@@ -167,19 +168,22 @@ either way. While both are off, the page says what turning each on reads and
 keeps, each with a **Turn On** of its own, and **Open Settings**. To hide the
 T, right-click the editor's title bar and choose **Hide 'Show Agent Usage'**.
 
-<img src="https://raw.githubusercontent.com/matteo-teodori/llm-tokenizer/main/docs/images/usage.gif" alt="The T at the top right of an editor opens Agent Usage; the page goes from today to 30 days, to this workspace and back, to its accounts and one account alone and back, to each agent's share and Codex's alone and back, down to its projects, turns to the second page of its sessions, each with its agent and its active time, and the status item's tooltip shows the running Claude Code session's context">
+<img src="https://raw.githubusercontent.com/matteo-teodori/llm-tokenizer/main/docs/images/usage.gif" alt="The T at the top right of an editor opens Agent Usage; the page goes from today to 30 days, to this workspace and back, to its accounts, a Codex account's details beneath its row, and one account alone and back, to each agent's share and Codex's alone and back, down to its projects, turns to the second page of its sessions, each with its agent and its active time, and the status item's tooltip shows the running Claude Code session's context">
 
 **The panel** shows today, the last 7 or 30 days, or everything since the
 history starts, for all projects or for this workspace, for every agent or
-one, and for every Claude account or one:
+one, and for every account or one:
 - tokens processed, split into input, cache writes, cache reads and output,
   with the share of it that was cache reads;
 - a column per day, in your time zone;
 - models, the main conversation against subagents and workflows, and effort;
-- the Claude accounts the requests were made with, projects and sessions,
-  sortable, each session with its active time, and the usage limits you
-  reached, newest first; a long list shows ten rows a page, and a swipe or
-  the ‹ › beside its heading turns the page;
+- the accounts the requests were made with, Claude's and ChatGPT's,
+  projects and sessions, sortable, a row's details a click away, with each
+  session's active time, and the usage limits you reached, newest first; a
+  long list shows ten rows a page, and a swipe or the ‹ › beside its heading
+  turns the page; in a narrow panel a list keeps the columns it needs most,
+  the others in each row's details, breaks no word or figure, and nothing
+  on the page runs past its edge;
 - once the history holds two agents' sessions, a filter beside the range,
   and, with every agent's, a By agent section with each one's share, the
   Sessions table and each usage limit saying whose it is;
@@ -187,7 +191,7 @@ one, and for every Claude account or one:
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/matteo-teodori/llm-tokenizer/main/docs/images/usage-panel-light.png">
-  <img src="https://raw.githubusercontent.com/matteo-teodori/llm-tokenizer/main/docs/images/usage-panel-dark.png" alt="Agent Usage for 30 days, every agent and every account: 2.0B tokens processed, 95% of them cache reads, in 15,102 requests and 123 sessions, split into cache reads, cache writes, input and output, by day, and by agent: Claude Code 81%, Codex 18%">
+  <img src="https://raw.githubusercontent.com/matteo-teodori/llm-tokenizer/main/docs/images/usage-panel-dark.png" alt="Agent Usage for 30 days, every agent and every account: 2.0B tokens processed, 95% of them cache reads, in 15,004 requests and 122 sessions, split into cache reads, cache writes, input and output, by day, and by agent: Claude Code 82%, Codex 17%">
 </picture>
 
 *Processed* is everything a request sent or received: input, cache writes,
@@ -202,7 +206,22 @@ many of the files it has gone through, and shows the totals as they grow.
 *Active* is a session's time between requests in the range, its subagents'
 included, leaving out every pause of over 15 minutes: Claude and its tools at
 work, and your replies within that, rather than how long the session stayed
-open.
+open. An (i) beside the total's line, a section's heading, or the Active
+column says what each of these is, on hover, on focus, or kept open by a
+click, as the editor's own hovers are.
+
+**Details.** A row of Sessions, Projects or Accounts opens beneath itself, at
+a click anywhere on it or Enter on its first cell, to its details: a
+session's agent, whole id and folder, each with a Copy, its requests and
+active time in the range with when they began and ended, its accounts and
+when each began, what it processed, every model it went through and its
+compactions; a project's folder, its sessions, what it processed and its
+share, its agents' shares, its accounts and its largest sessions; an
+account's ids, numbers and names, when it was used, its requests, sessions,
+what it processed and its share, its projects and the usage limits it
+reached, with **Show Only This Account**. Several stay open,
+through updates, sorts and the panel hidden, until closed, **Collapse All**,
+or Escape in one.
 
 **Accounts.** Claude Code records, in each session's transcript, which Claude
 account and organization the session is signed in to, by id, and records it
@@ -224,7 +243,7 @@ so an account you have since signed out of keeps its name; one never named
 there is *Account 3*, by a number the history gives each account as it first
 sees it, and keeps. Below each, when it was used and in which projects tell
 it apart, and **Name…** gives it a name of your own, kept in **Claude Code
-Account Names** by its id (on hover). Labels that would read alike, two
+Account Names** by its id (in its details). Labels that would read alike, two
 organizations of one name say, or letters of another script that show as the
 other's do (as Unicode lists them confusable), end with the first digits of
 what tells them apart: their accounts' ids, and their organizations' where
@@ -234,12 +253,27 @@ the limit under the account that reached it; one from before Claude Code
 recorded accounts counts under the first account it records, its older
 requests included. Sessions whose transcripts record no account are *Not
 recorded*: those Claude Code wrote before it began
-recording accounts, around version 2.1.318 in November 2026, those signed in
-with an API key or through a cloud provider, and those whose transcripts
-Claude Code had deleted before this version first read the history.
-Accounts are Claude Code's: Codex's requests are in none of them, the
-Accounts table's shares are of Claude Code's tokens, and with Codex's alone
-the page has no account filter.
+recording accounts, around version 2.1.318 in November 2026, those run from
+the Claude app, whose Claude Code records none (as of version 2.1.331), those
+signed in with an API key or through a cloud provider, and those whose
+transcripts Claude Code had deleted before this version first read the
+history.
+
+Codex records, in the first line of each thread's record, the ChatGPT user
+and workspace the thread was created with, by id, from version 0.157 on:
+each of a Codex session's responses and limits counts under its own
+thread's, a subagent and a fork started under another login under that one.
+Codex records no other: a thread resumed under another account still counts
+under the one that created it. It records no name either, which only its
+credentials hold, and those are never opened: a Codex account is *Account
+1*, *2*… by first use, with the plan Codex reported as its newest thread
+began in brackets, as *Account 2 (Pro 200)*, until **Name…** gives it a name
+of your own, kept in **Codex Account Names** by its user's id. Threads that
+record no account are Codex's *Not recorded*: those created before Codex
+0.157, in September 2026, those signed in with an API key or to another model
+provider, and those Codex imported from another agent. An account is one
+agent's: with every agent's sessions, the account filter lists each agent's
+under its name, and the Accounts table says whose each is.
 
 **Codex.** Codex's command line, its editor extension and its desktop app
 all write their session records under Codex's home, `~/.codex` or
@@ -275,19 +309,22 @@ Code's alone.
   <img src="https://raw.githubusercontent.com/matteo-teodori/llm-tokenizer/main/docs/images/usage-status-dark.png" alt="The status item at 532.8K · 53%, and its tooltip: the Claude Code session's context, 532,842 of 1,000,000 tokens, the model, the last request, today's tokens in this workspace, and a click that shows Agent Usage">
 </picture>
 
-**Export CSV** copies to the clipboard, per day and model, every count a
-hand-made cost calculation needs: requests, input, cache writes (5-minute and
-1-hour), cache reads, output, thinking, web searches and fetches. Rows are apart
-by what a request's price depends on besides its model: its speed (`fast` is
-billed higher), where it ran (`us` is billed higher), and its prompt size (up to
-100,000 tokens, up to 200,000, or more: Claude Haiku 5.5 prices a request over
-100,000 higher). Its notes say how to read each of those. It gives no prices.
+**Export CSV…**, beside Refresh, saves a file where you choose, named for
+what it holds (`agent-usage-codex-30d-2026-11-30.csv`), with, per day and
+model, every count a hand-made cost calculation needs: requests, input, cache
+writes (5-minute and 1-hour), cache reads, output, thinking, web searches and
+fetches. Rows are apart by what a request's price depends on besides its model:
+its speed (`fast` is billed higher), where it ran (`us` is billed higher), and
+its prompt size (up to 100,000 tokens, up to 200,000, or more: Claude Haiku 5.5
+prices a request over 100,000 higher). Its notes say how to read each of those.
+It gives no prices.
 Rows are apart by agent too, `agent` leading: Codex's `input_tokens` are what
 is left of its input once its cached and cache-written tokens are taken out,
 as the API's are, and its reasoning tokens are `thinking_tokens`.
-**Copy Sessions** copies the sessions, with each one's agent, active minutes
-and account, for a spreadsheet. Both say in their notes which agent and which
-account they hold, when one is chosen.
+**Copy Sessions**, in Diagnostics, copies the sessions to the clipboard,
+with each one's agent, active minutes and account, for a spreadsheet. Both
+say in their notes which agent and which account they hold, when one is
+chosen.
 
 **What is kept, and where.** A database in this extension's own storage
 (the `claude-code-usage` folder in VS Code's global storage for LLM
@@ -311,11 +348,14 @@ Of Codex's, the same database keeps:
 - each response's token counts, model, effort, time and Codex version, and
   its ids: response, session, and the subagent thread it came from;
 - the folder each session started in;
+- the ChatGPT user and workspace each thread was created with, by id, as its
+  record names them; for each its number in the history, and the plan Codex
+  reported as its newest thread began;
 - each session record's path, size, file id and how far it was read, with a
   hash of the last 64 bytes read and its running totals there, to read on
   from them;
 - when each compaction happened, and the usage limits reached, with when they
-  reset;
+  reset and the account that reached each, by id;
 - the window's process id and this machine's name, which each import writes
   so that two windows never import at once.
 
@@ -345,9 +385,10 @@ managed settings files, it keeps three `env` entries and nothing else:
 
 Of Codex's records it reads only the lines that count a response's tokens or
 name its model and effort, where a turn or a review begins and ends, where a
-history is compacted, the folder a session started in, and the usage limits
-reached: a response's content, a tool's output and a compacted history are
-never decoded. Codex's credentials, configuration, prompt history and
+history is compacted, the folder a session started in, the account a thread
+was created with and the plan Codex reported, and the usage limits reached: a
+response's content, a tool's output and a compacted history are never
+decoded. Codex's credentials, configuration, prompt history and
 databases are never opened.
 
 Its settings are machine settings, so a repository's settings cannot turn it
@@ -357,21 +398,22 @@ whichever profile is in use. Settings Sync leaves each of them out while LLM
 Tokenizer is installed in the profile whose settings hold it. Where it is not,
 add them to `settingsSync.ignoredSettings` to keep them on this machine: the
 names with LLM Tokenizer installed only in a profile other than Default, or in
-a remote window, where it runs on the remote; and all six
+a remote window, where it runs on the remote; and all seven
 (`llm-tokenizer.enableClaudeCodeUsage`,
 `llm-tokenizer.claudeCodeDataDirectory`,
 `llm-tokenizer.showClaudeCodeUsageInStatusBar`,
-`llm-tokenizer.claudeCodeAccountNames`, `llm-tokenizer.enableCodexUsage` and
-`llm-tokenizer.codexDataDirectory`) with it in a profile that uses another
-profile's settings. In a dev container, though, the container's settings can
-come from the repository's `devcontainer.json`.
+`llm-tokenizer.claudeCodeAccountNames`, `llm-tokenizer.enableCodexUsage`,
+`llm-tokenizer.codexDataDirectory` and `llm-tokenizer.codexAccountNames`)
+with it in a profile that uses another profile's settings. In a dev container,
+though, the container's settings can come from the repository's
+`devcontainer.json`.
 
 **Before uninstalling**, run **Clear Agent Usage History**: the editor
 may leave this extension's storage on disk after the extension is gone. The
 names you gave accounts stay in your settings until you remove **Claude Code
-Account Names**, and once LLM Tokenizer is gone Settings Sync no longer leaves
-them, or the usage settings, out: with Settings Sync on, remove them first, or
-add them to `settingsSync.ignoredSettings`.
+Account Names** and **Codex Account Names**, and once LLM Tokenizer is gone
+Settings Sync no longer leaves them, or the usage settings, out: with Settings
+Sync on, remove them first, or add them to `settingsSync.ignoredSettings`.
 
 ### What it counts, and what it cannot see
 
@@ -390,17 +432,23 @@ add them to `settingsSync.ignoredSettings`.
   wrong clock writes: they are kept, and counted once this clock reaches
   them.
 - The account of a session Claude Code wrote before it recorded accounts,
-  signed in with an API key or through a cloud provider, or whose transcript
-  Claude Code had deleted before this version read it: Not recorded. A
-  session from before then that was resumed since records the account it was
-  resumed with, and its older requests count under that one.
+  run from the Claude app, signed in with an API key or through a cloud
+  provider, or whose transcript Claude Code had deleted before this version
+  read it: Not recorded. A session from before then that was resumed since
+  records the account it was resumed with, and its older requests count under
+  that one.
+- The account of a Codex thread created before version 0.157, signed in with
+  an API key or to another model provider, or imported from another agent:
+  Not recorded; and that of a thread whose record was deleted before this
+  version read it again for its account. A thread resumed under another
+  account counts under the one that created it.
 - Codex's model before version 0.35, which its records never named: *Model
   not recorded*.
 - A Codex review before version 0.142, whose records name no session to count
   in: it is a session of its own.
 - A Codex refusal at a usage limit before version 0.41, which wrote nothing.
 - The size of a Codex compaction, which its records never give: a session's
-  compactions are counted, with no sizes on hover.
+  compactions are counted, with no size in their details.
 - A compressed Codex record cut short: it is counted among the files that
   could not be read.
 

@@ -62,7 +62,10 @@ const PROVIDER: UsageProvider = 'claude-code';
  *    rows read from one before are kept.
  * 7: 2.5.0's, 6 having run only in builds tried before its release: a line
  *    is parsed only up to 2 MiB, as by the later builds of 6, and Codex's
- *    rows are kept from 7 on (see `CODEX_ROWS_SINCE` in codex.ts).
+ *    rows are kept from 7 on (see `CODEX_KEYS_SINCE` in codex.ts).
+ * 8: nothing changes for Claude Code's lines, and none is read again; Codex's
+ *    responses and limits carry their thread's account, each rollout still
+ *    there read again whole for it (see `CODEX_ROWS_SINCE` in codex.ts).
  */
 
 /**
