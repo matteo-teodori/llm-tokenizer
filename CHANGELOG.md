@@ -9,6 +9,11 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
 ### Changed
 - **The model registry, checked again against each provider's
   documentation on 2026-12-06.**
+  - Added: GPT-6.2 Sol and Astra, Gemini 4 Neon and Hydrogen, and MiniMax
+    M4, which are estimated: OpenAI has not said which encoding GPT-6 uses,
+    Google's SDK maps no Gemini 4 to a vocabulary, and M4's weights are not
+    out yet. GLM-5.4 counts exactly, with the tokenizer of GLM-5, whose base
+    model Zhipu says it is built from.
   - Shut down, and so gone, a saved choice moving to the replacement its
     provider names: Claude Sonnet 4.5 (30 November, to Sonnet 5.5), Gemini
     2.5 Pro and 2.5 Flash (routed since 1 December to 3.8 Flash and 3.5
@@ -20,7 +25,7 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
     December, then routed to 4 Carbon), Hy3 (30 December), Claude Opus 4.5
     (22 January) and Gemini 3.1 Flash-Lite (7 May).
 
-  That makes 90 models across 13 providers, 55 of them counted with the
+  That makes 96 models across 13 providers, 56 of them counted with the
   model's own tokenizer.
 
 ### Fixed

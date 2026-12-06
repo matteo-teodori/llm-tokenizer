@@ -173,7 +173,7 @@ suite('model registry', () => {
         // model still fails the build, and when tiktoken publishes a gpt-6
         // mapping the entries move to `tiktoken` and this list goes back to
         // empty.
-        const noPublishedEncoding = new Set(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna']);
+        const noPublishedEncoding = new Set(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna']);
 
         for (const model of MODELS.filter(m => m.provider === 'OpenAI')) {
             if (noPublishedEncoding.has(model.id)) {
@@ -310,6 +310,12 @@ suite('model registry', () => {
             assert.ok(repoOf(model), `${model} downloads no vocabulary`);
             assert.strictEqual(repoOf(model), repoOf(owner), `${model} should share ${owner}'s vocabulary`);
         }
+
+        // Zhipu says GLM-5.4 loops the layers of the GLM-5 base model; of
+        // GLM-5-Turbo it names no base at all, so that one is estimated.
+        assert.ok(repoOf('glm-5.4'), 'GLM-5.4 downloads no vocabulary');
+        assert.strictEqual(repoOf('glm-5.4'), repoOf('glm-5'));
+        assert.strictEqual(repoOf('glm-5-turbo'), undefined);
 
         assert.ok(repoOf('muse-spark-open-816b-a42b'), 'Muse Spark Open downloads no vocabulary');
         assert.notStrictEqual(repoOf('muse-spark-open-816b-a42b'), repoOf('muse-glimmer-30b'));

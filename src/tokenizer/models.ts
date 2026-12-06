@@ -56,7 +56,7 @@ const CLAUDE_LEGACY = 3.3;
  */
 const GROK = 3.7;
 
-// GPT6_UNMAPPED and the four after it are measured, each on the published
+// GPT6_UNMAPPED and the five after it are measured, each on the published
 // vocabulary closest to the models it stands in for, with the bundled
 // gpt-tokenizer or @huggingface/tokenizers (each Hugging Face count less its
 // empty-string baseline, as hfEncoder does). The corpus is this repository's
@@ -100,6 +100,12 @@ const QWEN_CLOSED = 3.8;
 
 /** GLM-5-Turbo: the vocabulary every published GLM-5 model shares measures 4.128. */
 const GLM_UNPUBLISHED = 4.1;
+
+/**
+ * MiniMax M4, until its weights ship: M3's vocabulary, its published
+ * relative, measures 4.114.
+ */
+const MINIMAX_UNPUBLISHED = 4.1;
 
 /**
  * Tencent's Hy4, until its weights ship: Hy4 preview's vocabulary, its
@@ -251,7 +257,8 @@ const HF = {
      * One repo for the whole GLM-5 line. Verified by hash: GLM-5, 5.1, 5.2, 5.3
      * and 5.3-Flash serve a byte-identical tokenizer.json (sha256 19e77364…),
      * and their tokenizer_config.json files differ only in model_max_length,
-     * so a single download covers them all.
+     * so a single download covers them all, GLM-5.4 too (see the Zhipu
+     * section).
      */
     glm: {
         repo: 'zai-org/GLM-5.2',
@@ -352,7 +359,10 @@ export const MODELS: ModelInfo[] = [
     // OpenAI — exact, offline. tiktoken is OpenAI's own tokenizer.
     // ─────────────────────────────────────────────────────────────────────────
     // The GPT-6 models are the OpenAI entries that are *not* exact — see
-    // GPT6_UNMAPPED.
+    // GPT6_UNMAPPED. GPT-6.2 came out on 2026-11-17 as Sol and Astra; its
+    // healthcare and law variants are left out, as GPT-6 Rosalind was.
+    { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', provider: 'OpenAI', contextLimit: 922_000, encoder: { kind: 'heuristic', charsPerToken: GPT6_UNMAPPED } },
+    { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra', provider: 'OpenAI', contextLimit: 922_000, encoder: { kind: 'heuristic', charsPerToken: GPT6_UNMAPPED } },
     { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', provider: 'OpenAI', contextLimit: 922_000, encoder: { kind: 'heuristic', charsPerToken: GPT6_UNMAPPED } },
     { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', provider: 'OpenAI', contextLimit: 922_000, encoder: { kind: 'heuristic', charsPerToken: GPT6_UNMAPPED } },
     { id: 'gpt-6-sol', label: 'GPT-6 Sol', provider: 'OpenAI', contextLimit: 922_000, encoder: { kind: 'heuristic', charsPerToken: GPT6_UNMAPPED } },
@@ -462,6 +472,8 @@ export const MODELS: ModelInfo[] = [
     // none of them to a vocabulary. These are the Gemini API's dates: Google
     // Cloud retires some sooner (3.6 Flash on 2026-11-19).
     { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
+    { id: 'gemini-4-neon', label: 'Gemini 4 Neon', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
+    { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
     { id: 'gemini-4-argon', label: 'Gemini 4 Argon', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
     { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
     { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
@@ -573,6 +585,14 @@ export const MODELS: ModelInfo[] = [
     // Z.ai publishes a single "Context Window" per model and no separate input
     // cap, so these are the advertised windows — the same basis as glm-5.2.
     //
+    // GLM-5.4 (API from 2026-12-02) publishes no weights, but Zhipu says
+    // first-hand what it is built from: "we adapted an already pre-trained base
+    // model into a Loop Transformer through continued training", and "GLM-5.4
+    // loops 28 layers of the GLM-5 base model for two iterations"
+    // (docs.z.ai/guides/llm/glm-5.4, read 2026-12-06). So it counts with the
+    // GLM-5 vocabulary, and its "1M", with "text parameters ... consistent
+    // with GLM-5.3", is GLM-5.3's window.
+    //
     // GLM-5.3-FlashX is GLM-5.3-Flash served faster: Zhipu documents both under
     // one model code line, "text parameters consistent with GLM-5.3", so it
     // takes Flash's vocabulary and window. GLM-5-Turbo is the reverse case:
@@ -582,6 +602,7 @@ export const MODELS: ModelInfo[] = [
     // GLM-5 file is byte-identical, so a shared vocabulary is likely, but
     // likely is not exact. Zhipu's /paas/v4/tokenizer endpoint accepts it, so
     // with an API key the ratio could be checked against the model itself.
+    { id: 'glm-5.4', label: 'GLM-5.4', provider: 'Zhipu', contextLimit: 1_048_576, encoder: hf(HF.glm, 3.6) },
     { id: 'glm-5.3', label: 'GLM-5.3', provider: 'Zhipu', contextLimit: 1_048_576, encoder: hf(HF.glm, 3.6) },
     { id: 'glm-5.3-flash', label: 'GLM-5.3-Flash', provider: 'Zhipu', contextLimit: 1_048_576, encoder: hf(HF.glm, 3.6) },
     { id: 'glm-5.3-flashx', label: 'GLM-5.3-FlashX', provider: 'Zhipu', contextLimit: 1_048_576, encoder: hf(HF.glm, 3.6) },
@@ -591,7 +612,7 @@ export const MODELS: ModelInfo[] = [
     { id: 'glm-5-turbo', label: 'GLM-5-Turbo', provider: 'Zhipu', contextLimit: 200_000, encoder: { kind: 'heuristic', charsPerToken: GLM_UNPUBLISHED } },
 
     // ─────────────────────────────────────────────────────────────────────────
-    // MiniMax — exact.
+    // MiniMax — exact, except M4 until its weights ship.
     // ─────────────────────────────────────────────────────────────────────────
     // The ids are mixed case because MiniMax's API documents only that form —
     // its OpenAPI enum, its list-models example and every `model=` in its docs
@@ -608,6 +629,12 @@ export const MODELS: ModelInfo[] = [
     // on 2026-10-19, when MiniMax began routing its plans' requests for them
     // to M3.1 Flash, and retired on 2026-11-18 (platform.minimax.io/docs/faq/
     // models, read 2026-11-27), so they are aliased there.
+    //
+    // M4 came out on 2026-12-03, "open-weight" by MiniMax's own account, but
+    // no weights are out yet: huggingface.co/MiniMaxAI has no M4 repo
+    // (2026-12-06). It is estimated with M3's measured ratio,
+    // MINIMAX_UNPUBLISHED, until they ship.
+    { id: 'MiniMax-M4', label: 'MiniMax M4', provider: 'MiniMax', contextLimit: 1_000_000, encoder: { kind: 'heuristic', charsPerToken: MINIMAX_UNPUBLISHED } },
     { id: 'MiniMax-M3.1-Flash', label: 'MiniMax M3.1 Flash', provider: 'MiniMax', contextLimit: 1_000_000, encoder: hf(HF.minimax, 3.6) },
     { id: 'MiniMax-M3', label: 'MiniMax M3', provider: 'MiniMax', contextLimit: 1_000_000, encoder: hf(HF.minimax, 3.6) },
 
