@@ -36,6 +36,13 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
   this and three more cases: a mark before a name is part of the name, a
   line holding only `!` no longer brings back what the lines before it
   ignore, and `***/` works like `**/`.
+- **Text holding U+0085 or a byte-order mark (U+FEFF) counts as the
+  model's own tokenizer counts it**, for every model counted with a
+  downloaded tokenizer.json. The tokenizers those files are written for
+  read U+0085 as whitespace and U+FEFF as not, the reverse of JavaScript,
+  and the library that runs them here followed JavaScript: such text could
+  count a token or more off, either way. It now reads them as the model
+  does (`@huggingface/tokenizers` 0.2.0).
 
 ## [2.6.0] - 2026-12-06
 

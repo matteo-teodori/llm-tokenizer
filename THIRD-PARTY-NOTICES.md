@@ -8,7 +8,7 @@ LICENSE.
 
 This file is generated — run `npm run notices` after changing dependencies.
 
-## @huggingface/tokenizers 0.1.3
+## @huggingface/tokenizers 0.2.0
 
 Apache-2.0 · https://github.com/huggingface/tokenizers.js#readme
 
