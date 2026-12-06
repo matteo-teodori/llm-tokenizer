@@ -23,6 +23,9 @@ function memento(): vscode.Memento {
 /** The label VS Code gives the command that shows a file in the system's file manager, on this machine. */
 const REVEAL = process.platform === 'darwin' ? 'Reveal in Finder' : process.platform === 'win32' ? 'Reveal in File Explorer' : 'Open Containing Folder';
 
+/** A path as the editor's Uri gives it back: on Windows, its drive letter in lower case, which the system's own paths have in upper case. */
+const asUri = (fsPath: string) => vscode.Uri.file(fsPath).fsPath;
+
 /** Where a window of this machine keeps the last export's folder. */
 const LOCAL_FOLDER_KEY = 'llm-tokenizer.export.folder.local';
 
@@ -171,7 +174,7 @@ suite('export to a file', () => {
         assert.deepStrictEqual(messages, ['LLM Tokenizer: usage CSV saved as first.csv.']);
         answers.push(vscode.Uri.file(path.join(tmp, 'second.csv')));
         await saveCsv({ title: 't', name: 'next', text: 'a', what: 'usage CSV' });
-        assert.strictEqual(asked[1].defaultUri?.fsPath, path.join(tmp, 'next.csv'));
+        assert.strictEqual(asked[1].defaultUri?.fsPath, asUri(path.join(tmp, 'next.csv')));
     });
 
     test('a dialog dismissed writes nothing and says nothing; a file that cannot be written says why in words, logs only what failed, and is no folder to propose', async () => {
@@ -187,7 +190,7 @@ suite('export to a file', () => {
         assert.deepStrictEqual(warned, ['Export: the usage CSV could not be saved (FileExists)']);
         answers.push(undefined);
         await saveCsv({ title: 't', name: 'n', text: 'a', what: 'usage CSV' });
-        assert.notStrictEqual(path.dirname(asked[2].defaultUri?.fsPath ?? ''), blocked);
+        assert.notStrictEqual(path.dirname(asked[2].defaultUri?.fsPath ?? ''), asUri(blocked));
     });
 
     test('a folder kept that is no longer one, or of no file system here, or no URI at all, is not proposed: the workspace is', async () => {
@@ -220,7 +223,7 @@ suite('export to a file', () => {
         });
         assert.deepStrictEqual(
             asked.map(options => options.defaultUri?.fsPath),
-            [path.join(tmp, 'n.csv'), path.join(os.homedir(), 'n.csv')],
+            [asUri(path.join(tmp, 'n.csv')), asUri(path.join(os.homedir(), 'n.csv'))],
         );
     });
 
@@ -241,7 +244,7 @@ suite('export to a file', () => {
         const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '';
         assert.deepStrictEqual(
             asked.map(options => path.dirname(options.defaultUri?.fsPath ?? '')),
-            [workspace, remote, local],
+            [workspace, asUri(remote), asUri(local)],
         );
         assert.deepStrictEqual(offered, [['Open']]);
     });
