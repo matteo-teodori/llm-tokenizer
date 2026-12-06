@@ -64,6 +64,10 @@ jobs:
         run: npm run audit-bundled
 
       # Reported, not gated: worth seeing, never worth blocking a release on.
+      # Green until a new high advisory comes, so that one shows: package.json
+      # overrides the serialize-javascript mocha 11 asks for (6.x, a high
+      # advisory), which mocha loads only to run tests in parallel, never done
+      # here. The override goes when @vscode/test-cli takes mocha 12.
       - name: Audit build and test tooling
         continue-on-error: true
         run: npm audit --audit-level=high

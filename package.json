@@ -547,5 +547,10 @@
     "ovsx": "^1.1.1",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.69.0"
+  },
+  "overrides": {
+    "mocha": {
+      "serialize-javascript": "^7.1.5"
+    }
   }
 }
