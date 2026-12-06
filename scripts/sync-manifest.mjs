@@ -117,7 +117,8 @@ setting.default = DEFAULT_MODEL_ID;
 const updated = `${JSON.stringify(manifest, null, 2)}\n`;
 
 if (check) {
-    if (updated !== original) {
+    // As written, whatever line endings a Windows checkout gave it.
+    if (updated !== original.replace(/\r\n/g, '\n')) {
         console.error('package.json is out of sync with the model registry.');
         console.error('Run `npm run sync-manifest` and commit the result.');
         process.exit(1);

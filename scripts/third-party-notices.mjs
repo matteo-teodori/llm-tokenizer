@@ -47,7 +47,9 @@ const sections = [...bundled].sort().map(name => {
         process.exit(1);
     }
 
-    const text = readFileSync(new URL(licenceFile, dir), 'utf8').trim();
+    // CRLF read as LF, as for every text here, so that the notices are LF
+    // whatever the packages ship and the check compares like with like.
+    const text = readFileSync(new URL(licenceFile, dir), 'utf8').replace(/\r\n/g, '\n').trim();
     const homepage = manifest.homepage ?? `https://www.npmjs.com/package/${name}`;
 
     return [
@@ -124,7 +126,8 @@ const updated = `${[
 ].join('\n')}\n`;
 
 if (check) {
-    const current = existsSync(noticesPath) ? readFileSync(noticesPath, 'utf8') : '';
+    // As written, whatever line endings a Windows checkout gave it.
+    const current = existsSync(noticesPath) ? readFileSync(noticesPath, 'utf8').replace(/\r\n/g, '\n') : '';
     if (current !== updated) {
         console.error('THIRD-PARTY-NOTICES.md is out of date.');
         console.error('Run `npm run notices` and commit the result.');
