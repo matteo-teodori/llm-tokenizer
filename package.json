@@ -553,7 +553,7 @@
     "@vscode/vsce": "^4.1.1",
     "esbuild": "^0.28.2",
     "eslint": "^10.9.1",
-    "gpt-tokenizer": "^4.0.0",
+    "gpt-tokenizer": "4.1.2",
     "ignore": "^7.0.17",
     "mocha": "^11.7.6",
     "ovsx": "^1.1.1",

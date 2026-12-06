@@ -178,3 +178,41 @@ suite('Kimi counting', () => {
         );
     });
 });
+
+/**
+ * The 256 single bytes, then EF BB, EF BB BF (U+FEFF) and EF BB BF EF BB BF,
+ * in the order Kimi's own table has them (ranks 13753, 31384 and 124251 there).
+ */
+function bomTable(): string {
+    const lines = Array.from({ length: 256 }, (_, b) => `${Buffer.from([b]).toString('base64')} ${b}`);
+    [[0xef, 0xbb], [0xef, 0xbb, 0xbf], [0xef, 0xbb, 0xbf, 0xef, 0xbb, 0xbf]]
+        .forEach((bytes, i) => lines.push(`${Buffer.from(bytes).toString('base64')} ${256 + i}`));
+    return lines.join('\n');
+}
+
+suite('Kimi and U+FEFF', () => {
+    teardown(() => evictKimiCore('bom'));
+
+    test('keeps a byte-order mark that starts a token', () => {
+        const ranks = parseRankFile(bomTable());
+        assert.strictEqual(ranks[257], '\uFEFF');
+        assert.strictEqual(ranks[258], '\uFEFF\uFEFF');
+    });
+
+    test('counts U+FEFF as tiktoken does, wherever it falls', () => {
+        // tiktoken 0.14.0 over this table, with Moonshot's pat_str.
+        const core = kimiCore('bom', bomTable());
+        const expected: [string, number][] = [
+            ['\uFEFF', 1],
+            ['\uFEFF\uFEFF', 1],
+            ['\uFEFF\uFEFF\uFEFF', 2],
+            ['\uFEFFa', 2],
+            ['a\uFEFF', 2],
+            ['x\n\uFEFFy', 4],
+            ['\uFEFF\uFEFFa', 2],
+        ];
+        for (const [text, count] of expected) {
+            assert.strictEqual(countWithCore(core, text), count, text.replace(/\uFEFF/g, '<U+FEFF>'));
+        }
+    });
+});

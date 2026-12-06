@@ -182,14 +182,30 @@ suite('tokenizer service', () => {
     test('counts OpenAI models exactly, with known values', async () => {
         // Golden values from tiktoken itself. A change here means the encoding
         // tables shifted, which would silently move every OpenAI count.
+        // So are the rest, each of which gpt-tokenizer 4.0.0 counted a token
+        // or more off: byte-order marks inside text; U+0085 after a space;
+        // `'ſ`, whose long s folds to the `s` of `'s`; and before `'s`, a
+        // letter new in Unicode 16.0 (U+13460) and a code point new in 17.0
+        // (U+3291F), as 4.0.0 read them with the runtime's own tables, 15.1 in
+        // VS Code 1.105 and 17.0 in 1.149, where tiktoken reads 16.0's.
         const cases: [string, string, number][] = [
             ['gpt-5.6-sol', 'Hello world!', 3],
             ['gpt-5.6-sol', 'const x = 42;', 6],
+            ['gpt-5.6-sol', 'a\uFEFFb', 3],
+            ['gpt-5.6-sol', '\uFEFF\uFEFF', 1],
+            ['gpt-5.6-sol', 'hello\uFEFFworld', 3],
+            ['gpt-5.6-sol', ' \u0085a', 4],
+            ['gpt-5.6-sol', " I'\u017F", 2],
+            ['gpt-5.6-sol', "it\u{13460}'s", 6],
+            ['gpt-5.6-sol', "it\u{3291F}'s", 7],
         ];
 
+        // The marks are invisible in a failure message, so it names them.
+        const shown = (text: string): string =>
+            text.replace(/[\u0085\uFEFF]/g, mark => `<U+${mark.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`);
         for (const [id, text, expected] of cases) {
             const result = await tokenizer.count(text, model(id));
-            assert.strictEqual(result.count, expected, `${id} on "${text}"`);
+            assert.strictEqual(result.count, expected, `${id} on "${shown(text)}"`);
             assert.strictEqual(result.exact, true);
         }
     });

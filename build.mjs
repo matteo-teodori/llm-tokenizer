@@ -12,7 +12,7 @@
  *   out/encodings/*.js    one self-contained tiktoken encoding each
  *
  * The encodings are separate files on purpose. Each one builds its rank tables
- * at module load, about 65 ms and 16 MB of heap for o200k_base, measured, so
+ * at module load, 65 to 70 ms and 15 MB of heap for o200k_base, measured, so
  * bundled into the worker it would cost every worker start that, even one that
  * only ever counts downloaded vocabularies or estimates. The worker requires
  * each by path at runtime, on the first count that needs it.

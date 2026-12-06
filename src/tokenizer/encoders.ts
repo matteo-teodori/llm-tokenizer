@@ -146,7 +146,7 @@ export interface Encoder {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// tiktoken (bundled, exact, ~28 MB/s)
+// tiktoken (bundled, exact, 15–27 MB/s)
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -155,8 +155,10 @@ export interface Encoder {
  * model that uses it.
  *
  * This matters: the rank tables are constructed at module load, which costs
- * o200k_base about 65 ms and 16 MB of heap, measured, and a worker counting
- * only downloaded vocabularies or estimates never needs them.
+ * o200k_base 65 to 70 ms and 15 MB of heap, and a worker counting only
+ * downloaded vocabularies or estimates never needs them. Measured with
+ * gpt-tokenizer 4.1.2 in VS Code 1.105's and 1.149's runtimes, which then
+ * counted this repository's files one by one at 15 and 27 MB/s.
  */
 type GptTokenizerModule = {
     countTokens(text: string, options?: { disallowedSpecial?: ReadonlySet<string> }): number;

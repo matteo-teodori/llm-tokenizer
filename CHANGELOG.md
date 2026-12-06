@@ -32,6 +32,11 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
 
   That makes 99 models across 13 providers, 59 of them counted with the
   model's own tokenizer.
+- **OpenAI's models count faster**: file by file, 13% faster in VS Code
+  1.105 and 39% in 1.149 over this repository's files, and twice as fast
+  over plain English; and the scan of a large workspace no longer slows
+  down as it goes on. A single file of more than a million characters can
+  count up to a third slower (`gpt-tokenizer` 4.1.2).
 
 ### Fixed
 - **A byte-order mark inside a .gitignore no longer leaves the whole folder
@@ -42,12 +47,21 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
   line holding only `!` no longer brings back what the lines before it
   ignore, and `***/` works like `**/`.
 - **Text holding U+0085 or a byte-order mark (U+FEFF) counts as the
-  model's own tokenizer counts it**, for every model counted with a
-  downloaded tokenizer.json. The tokenizers those files are written for
-  read U+0085 as whitespace and U+FEFF as not, the reverse of JavaScript,
-  and the library that runs them here followed JavaScript: such text could
-  count a token or more off, either way. It now reads them as the model
-  does (`@huggingface/tokenizers` 0.2.0).
+  model's own tokenizer counts it**, for every model counted exactly. The
+  tokenizers read U+0085 as whitespace and U+FEFF as not, the reverse of
+  JavaScript, and the libraries that run them here followed JavaScript or,
+  for OpenAI's models and Kimi, dropped the mark from the start of a token
+  they looked up: such text could count a token or more off, either way.
+  They now read them as the model does (`@huggingface/tokenizers` 0.2.0,
+  `gpt-tokenizer` 4.1.2).
+- **OpenAI's models count characters new in Unicode 16.0 and 17.0 as
+  their tokenizer does**, and `'ſ` after a word, which it takes for `'s`.
+  VS Code reads character classes from its own Unicode tables, 15.1 in VS
+  Code 1.105 and 17.0 in 1.149, where OpenAI's tokenizer reads 16.0's, so
+  an Egyptian hieroglyph new in 16.0 or a CJK Extension J character new in
+  17.0, beside an apostrophe or a punctuation mark, could count a token or
+  two off. They are now read with 16.0's tables on every VS Code
+  (`gpt-tokenizer` 4.1.2).
 - **Hy3 counts text with Windows line endings as its own tokenizer
   does.** Its vocabulary has no symbol for the carriage return, which that
   tokenizer drops before joining the symbols either side of it, and the

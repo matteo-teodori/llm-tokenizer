@@ -70,22 +70,21 @@ const cache = new Map<string, BytePairEncodingCore>();
  * of them in Kimi's table, mostly lone continuation bytes — is kept as a byte
  * array, which is the shape the engine expects for exactly this case.
  *
- * Known divergence: text containing U+FEFF away from the start of a file counts
- * low, by about one token per occurrence. The engine looks byte ranges up by
- * converting them to a string first, through a `TextDecoder` that strips a
- * leading byte-order mark, so the bytes for `U+FEFF` + `hello` produce the key
- * `hello` and take that token's rank — merging the mark into the word. That
- * happens inside the engine and no shape of this table avoids it: measured
- * against a byte-exact port of the reference algorithm over the real
- * 163,584-entry table, `ignoreBOM: true` and keeping such tokens as bytes both
- * count *more* cases wrong, not fewer. It is left alone deliberately. A mark at
- * the start of a file — the common case, and the only one most files have — is
- * already removed when the file is decoded, so it never reaches here, and
- * ordinary text is unaffected.
+ * Decoded with `ignoreBOM: true`, so a token that starts with a byte-order
+ * mark keeps it. Two of Kimi's do: U+FEFF (rank 31384) and U+FEFF twice (rank
+ * 124251). With the mark stripped they were keyed "" and "\uFEFF". The engine
+ * has looked byte ranges up with the mark kept since gpt-tokenizer 4.0.2, so
+ * with those keys a run of U+FEFF counted one token per mark, where Moonshot's
+ * tokenizer pairs them. With the mark kept, counts match `tiktoken` with
+ * Moonshot's pattern wherever U+FEFF falls (alone, repeated, at the start,
+ * middle and end of a word, after a newline): 77 strings, none off. On
+ * gpt-tokenizer 4.0.0, which stripped the mark on lookup too, 41 of the 77
+ * counted low, about one token per mark, and neither keeping the mark nor
+ * keeping such tokens as bytes helped: 48 and 71 were wrong.
  */
 export function parseRankFile(text: string): (string | number[])[] {
     const ranks: (string | number[])[] = [];
-    const strict = new TextDecoder('utf-8', { fatal: true });
+    const strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
     for (const line of text.split('\n')) {
         const space = line.indexOf(' ');
