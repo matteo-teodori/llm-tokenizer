@@ -74,10 +74,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # No npm cache in the job that holds the tokens: a cache another run
+      # wrote is code this job did not choose, and setup-node's own advice for
+      # publishing workflows is to restore none. It costs seconds.
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
-          cache: npm
+          package-manager-cache: false
       # The publishing tools, at the versions the lockfile pins. No package's
       # install script runs in the job that holds the tokens, and nothing is
       # built or tested here: that was CI's.
