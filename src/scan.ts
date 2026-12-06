@@ -108,8 +108,10 @@ export class FolderContext {
         }
 
         const ig = ignore();
-        // `.git/info/exclude` is repo-local and just as binding as .gitignore.
-        for (const candidate of ['.gitignore', '.git/info/exclude']) {
+        // `.git/info/exclude` is repo-local and just as binding as .gitignore,
+        // but where both have a rule for a path, git takes the .gitignore's:
+        // read last, its rules are the last to match, and the last decides.
+        for (const candidate of ['.git/info/exclude', '.gitignore']) {
             try {
                 const text = await readIgnoreFile(vscode.Uri.joinPath(folder.uri, candidate));
                 if (text !== undefined) {
@@ -137,7 +139,8 @@ export class FolderContext {
 
         const relative = path.posix.relative(this.folder.uri.path, uri.path);
         // Outside this folder, or the folder itself; `ignore` throws on both.
-        if (!relative || relative.startsWith('..')) {
+        // A name that only starts with two dots, as `..bak` does, is inside.
+        if (!relative || relative === '..' || relative.startsWith('../')) {
             return false;
         }
 

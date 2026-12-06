@@ -26,11 +26,12 @@ const roots: vscode.Uri[] = [];
 /**
  * A FolderContext over a real temporary directory.
  *
- * The .gitignore is written to disk rather than stubbed, so these tests
- * exercise the same read path the extension uses. Pass `undefined` to build a
- * context with gitignore support switched off.
+ * The .gitignore, and `exclude` as .git/info/exclude, are written to disk
+ * rather than stubbed, so these tests exercise the same read path the
+ * extension uses. Pass `undefined` to build a context with gitignore support
+ * switched off.
  */
-async function contextFor(gitignore?: string): Promise<{ context: FolderContext; root: vscode.Uri }> {
+async function contextFor(gitignore?: string, exclude?: string): Promise<{ context: FolderContext; root: vscode.Uri }> {
     const root = vscode.Uri.file(
         path.join(os.tmpdir(), `llm-tokenizer-scan-${process.pid}-${roots.length}`),
     );
@@ -42,6 +43,11 @@ async function contextFor(gitignore?: string): Promise<{ context: FolderContext;
             vscode.Uri.joinPath(root, '.gitignore'),
             new TextEncoder().encode(gitignore),
         );
+    }
+    if (exclude !== undefined) {
+        const info = vscode.Uri.joinPath(root, '.git', 'info');
+        await vscode.workspace.fs.createDirectory(info);
+        await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(info, 'exclude'), new TextEncoder().encode(exclude));
     }
 
     const folder: vscode.WorkspaceFolder = { uri: root, name: 'fixture', index: 0 };
@@ -163,6 +169,22 @@ suite('gitignore handling', () => {
         const twice = await contextFor('a.txt\r\r\n');
         assert.strictEqual(twice.context.isIgnored(vscode.Uri.joinPath(twice.root, 'a.txt'), false), false, 'CR CR LF');
         assert.strictEqual(twice.context.isIgnored(vscode.Uri.joinPath(twice.root, 'a.txt\r'), false), true, 'CR CR LF, one kept');
+    });
+
+    test("a .gitignore's rule for a path takes precedence over .git/info/exclude's, as in git", async () => {
+        // git 2.50 check-ignore gives exactly this, in both directions.
+        const reincluded = await contextFor('!keep.log\n', '*.log\n');
+        assert.strictEqual(reincluded.context.isIgnored(vscode.Uri.joinPath(reincluded.root, 'drop.log'), false), true);
+        assert.strictEqual(reincluded.context.isIgnored(vscode.Uri.joinPath(reincluded.root, 'keep.log'), false), false);
+        const ignored = await contextFor('*.log\n', '!keep.log\n');
+        assert.strictEqual(ignored.context.isIgnored(vscode.Uri.joinPath(ignored.root, 'keep.log'), false), true);
+    });
+
+    test('a name that starts with two dots is in the folder, and matched as any other', async () => {
+        const { context, root } = await contextFor('*.bak\n');
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, '..bak'), false), true);
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, '..', 'x.bak'), false), false, 'outside the folder');
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, '..'), true), false, 'the folder above');
     });
 
     test("a pattern with more than three '**' is not applied, and costs nothing on a deep path", async () => {

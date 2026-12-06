@@ -43,9 +43,17 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
   uncounted.** A line holding only one, anywhere but the first line, made
   every file in the folder ignored, so the project total and Count Tokens
   left all of it out. A .gitignore is now matched as git matches it in
-  this and three more cases: a mark before a name is part of the name, a
+  this and four more cases: a mark before a name is part of the name, a
   line holding only `!` no longer brings back what the lines before it
-  ignore, and `***/` works like `**/`.
+  ignore, `***/` works like `**/`, and a line ending CR CR LF keeps one CR
+  in its pattern, as in git, so a .gitignore saved that way no longer
+  leaves out what git does not.
+- **A folder's .gitignore takes precedence over its .git/info/exclude, as
+  in git.** Where both had a rule for a path, the exclude file's won, so
+  `!keep.log` in the .gitignore did not bring back a file that `*.log` in
+  the exclude file ignored. And a file or folder at the top of the
+  workspace folder whose name starts with two dots, such as `..bak`, was
+  taken for one outside it, so no rule matched it or anything in it.
 - **Text holding U+0085 or a byte-order mark (U+FEFF) counts as the
   model's own tokenizer counts it**, for every model counted exactly. The
   tokenizers read U+0085 as whitespace and U+FEFF as not, the reverse of
