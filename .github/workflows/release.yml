@@ -69,7 +69,7 @@ jobs:
 
       - name: Download the VSIX CI built
         id: download
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vsix
 
