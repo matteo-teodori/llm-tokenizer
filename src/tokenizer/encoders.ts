@@ -313,7 +313,7 @@ export function hfEncoder(repo: string, files: HfTokenizerFiles): Encoder {
 
     const Ctor = loadTokenizerLibrary();
     const tokenizer = new Ctor(
-        JSON.parse(files.tokenizerJSON) as unknown,
+        dropBeforeMerging(JSON.parse(files.tokenizerJSON) as TokenizerJSON),
         parseConfig(files.tokenizerConfig),
     );
 
@@ -351,6 +351,152 @@ function parseConfig(text: string): unknown {
     } catch {
         return {};
     }
+}
+
+/** The parts of a parsed `tokenizer.json` that `bytesDroppedBeforeMerging` reads. */
+interface TokenizerJSON {
+    model?: ModelJSON;
+    pre_tokenizer?: PreTokenizerJSON | null;
+}
+
+interface ModelJSON {
+    type?: string;
+    unk_token?: string | null;
+    byte_fallback?: boolean;
+    ignore_merges?: boolean;
+    continuing_subword_prefix?: string | null;
+    end_of_word_suffix?: string | null;
+    vocab?: Record<string, number> | unknown[];
+    merges?: unknown[];
+}
+
+interface PreTokenizerJSON {
+    type: string;
+    pretokenizers?: PreTokenizerJSON[];
+}
+
+/**
+ * The character ByteLevel stands each byte for: GPT-2's `bytes_to_unicode`.
+ * Printable Latin-1 bytes stand for themselves and the other 68 for U+0100
+ * onwards, in byte order, so CR (0x0D) is `č`, U+010D.
+ */
+const BYTE_LEVEL_SYMBOLS: readonly string[] = (() => {
+    const printable = (byte: number): boolean =>
+        (byte >= 0x21 && byte <= 0x7e) || (byte >= 0xa1 && byte <= 0xac) || byte >= 0xae;
+    let next = 0x100;
+    return Array.from({ length: 256 }, (_, byte) => String.fromCharCode(printable(byte) ? byte : next++));
+})();
+
+/** Every step of a pre-tokenizer, with its Sequences flattened. */
+function preTokenizerSteps(step: PreTokenizerJSON | null | undefined): PreTokenizerJSON[] {
+    if (!step) {
+        return [];
+    }
+    return step.type === 'Sequence' ? (step.pretokenizers ?? []).flatMap(preTokenizerSteps) : [step];
+}
+
+/**
+ * Whether this library builds a BPE from `model`: one whose type says so, or,
+ * where the type is missing, one its `create_tokenizer_model` takes for a BPE,
+ * a vocabulary object beside `merges`, `continuing_subword_prefix` and
+ * `unk_token`. Rust reads such a model as a BPE too.
+ */
+function isBPE(model: ModelJSON): boolean {
+    if (model.type !== undefined) {
+        return model.type === 'BPE';
+    }
+    return (
+        !!model.vocab &&
+        !Array.isArray(model.vocab) &&
+        ['merges', 'continuing_subword_prefix', 'unk_token'].every(key => Object.hasOwn(model, key))
+    );
+}
+
+/**
+ * Bytes UTF-8 produces that a byte-level BPE has no symbol for, which Hugging
+ * Face's Rust tokenizers drops before merging and this library after.
+ *
+ * With no `unk_token` and no `byte_fallback`, neither emits a token for such a
+ * byte. But Rust leaves it out of the piece before merging, so the symbols
+ * either side of it become neighbours and can merge, while this library
+ * merges with it still in place and skips it afterwards (`BPE.encode`), so
+ * they cannot. Tencent's Hy3 has no symbol for CR: `\r\n\r\n` came out as two
+ * tokens where Rust gives one, `;\r\n` as two where Rust gives one, and CRLF
+ * copies of this repository's 172 text files as 875,837 tokens against
+ * Rust's 817,733 (+7.1%), 166 of the files off, the worst by 23.5%.
+ *
+ * Empty unless the model is a BPE behind a ByteLevel pre-tokenizer with none
+ * of `unk_token` (both put it in the byte's place), `byte_fallback`,
+ * `ignore_merges`, `continuing_subword_prefix` or `end_of_word_suffix`: the
+ * emulation below was measured exact only without them. With `ignore_merges`
+ * it is not, measured on a fixture: this library looks a piece up whole
+ * before merging it, so with CR gone `a\r\n` matched a token `aĊ` and counted
+ * one where Rust, looking up the piece with CR still in it, counts two.
+ *
+ * Only bytes UTF-8 produces: TextEncoder, which ByteLevel encodes with,
+ * yields no 0xC0, 0xC1 or 0xF5–0xFF for any code point or lone surrogate.
+ * Measured on the 20 vocabularies the registry pins: only Hy3's lacks any
+ * symbol, 14 of them, CR's, 0xC0's, 0xC1's and 0xF5's to 0xFF's, so Hy3's
+ * list is CR alone.
+ */
+export function bytesDroppedBeforeMerging(tokenizer: TokenizerJSON): number[] {
+    const model = tokenizer.model;
+    if (
+        !model ||
+        !isBPE(model) ||
+        model.unk_token != null ||
+        model.byte_fallback === true ||
+        model.ignore_merges === true ||
+        !!model.continuing_subword_prefix ||
+        !!model.end_of_word_suffix ||
+        !preTokenizerSteps(tokenizer.pre_tokenizer).some(step => step.type === 'ByteLevel')
+    ) {
+        return [];
+    }
+    const vocab = model.vocab ?? {};
+    const inUTF8 = (byte: number): boolean => byte < 0xc0 || (byte > 0xc1 && byte < 0xf5);
+    return BYTE_LEVEL_SYMBOLS.flatMap((symbol, byte) => (inUTF8(byte) && !Object.hasOwn(vocab, symbol) ? [byte] : []));
+}
+
+/**
+ * `tokenizer` with a last pre-tokenizer step for each byte
+ * `bytesDroppedBeforeMerging` finds, taking its symbol out of every piece, so
+ * that this library's BPE merges the piece Rust's does. Measured with Hy3
+ * against Rust tokenizers 0.22.2 on Node 22 and 24: the same count for each
+ * of the 172 files, their CRLF copies and 3,685 edge strings, 2,776 of them
+ * with a CR in them: lone and doubled, in CRLF runs, beside every control
+ * character, U+FEFF and U+0085 and a literal `č`, in and around added-token
+ * literals, and random mixes of them.
+ *
+ * Taking CR out of the text before encoding is not the same: Hy3's split
+ * pattern matches `[\r\n]`, so a lone CR ends a piece and, gone, joins two.
+ * That counted 289 of those 3,685 strings differently, `a\rb` as one token
+ * where Rust counts two.
+ *
+ * Hy3's one step added 1 to 6% to the CPU time of counting the 172 files or
+ * their five largest, on Node 22 and 24; one for each of the 14 bytes its
+ * vocabulary lacks, those UTF-8 never produces included, added about 40%.
+ *
+ * Rust has no `Replace` pre-tokenizer and refuses a file with one, and this
+ * library's README does not list it, though its factory builds it and its
+ * types name it (`ReplacePreTokenizer`): so the step goes into the object
+ * handed to the library, never into the stored file, whose `keptSha256`
+ * stays the published one's. A version without it throws `Unknown
+ * PreTokenizer type` when the tokenizer is built, and the model shows an
+ * estimate rather than a wrong count. One that kept it but no longer read its
+ * `String` pattern would only warn, and one whose step replaced nothing would
+ * not even do that: both count as before, which the unit test with a
+ * vocabulary lacking CR is there to notice. One that drops the byte before
+ * merging itself counts the same with the step.
+ */
+function dropBeforeMerging(tokenizer: TokenizerJSON): TokenizerJSON {
+    const pre = tokenizer.pre_tokenizer;
+    const bytes = bytesDroppedBeforeMerging(tokenizer);
+    if (!pre || bytes.length === 0) {
+        return tokenizer;
+    }
+    const removals = bytes.map(byte => ({ type: 'Replace', pattern: { String: BYTE_LEVEL_SYMBOLS[byte] }, content: '' }));
+    return { ...tokenizer, pre_tokenizer: { type: 'Sequence', pretokenizers: [pre, ...removals] } };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

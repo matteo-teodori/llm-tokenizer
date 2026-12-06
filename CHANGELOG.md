@@ -48,6 +48,13 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
   and the library that runs them here followed JavaScript: such text could
   count a token or more off, either way. It now reads them as the model
   does (`@huggingface/tokenizers` 0.2.0).
+- **Hy3 counts text with Windows line endings as its own tokenizer
+  does.** Its vocabulary has no symbol for the carriage return, which that
+  tokenizer drops before joining the symbols either side of it, and the
+  library that runs it here dropped only after, so they never joined: text
+  with CRLF line endings counted high, by up to 24% in a file and by 7%
+  over this repository's files. With CRLF, CR or mixed line endings, every
+  count measured now matches the tokenizer's own.
 
 ## [2.6.0] - 2026-12-06
 
