@@ -18,10 +18,12 @@
  *
  * Last comes Unicode's licence, for the Unicode data compiled in: the table of
  * confusable characters that scripts/confusables.mjs makes from its data, at
- * the version the table says, and the data of any bundled package that ships
- * Unicode's licence for it, as gpt-tokenizer does from 4.1 for its character
- * tables. Such a package is found by the file, so the line naming it goes
- * when the data does, and its licence must be the one reproduced here.
+ * the version the table says; the Han script's ranges that Kimi's
+ * pre-tokenizer holds, at the version its comment says; and the data of any
+ * bundled package that ships Unicode's licence for it, as gpt-tokenizer does
+ * from 4.1 for its character tables. Such a package is found by the file, so
+ * the line naming it goes when the data does, and its licence must be the one
+ * reproduced here.
  */
 
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
@@ -66,6 +68,13 @@ if (!unicodeVersion) {
     console.error('src/usage/confusables.ts says no version.');
     process.exit(1);
 }
+// Nor are the Han script's ranges in Kimi's pre-tokenizer, which says the
+// Scripts.txt they are from.
+const hanVersion = /in Unicode ([\d.]+)'s Scripts\.txt/.exec(readFileSync(new URL('src/tokenizer/kimi.ts', root), 'utf8'))?.[1];
+if (!hanVersion) {
+    console.error('src/tokenizer/kimi.ts says no Scripts.txt version for its Han ranges.');
+    process.exit(1);
+}
 // Line endings as git checks them out: CRLF on Windows, by default.
 const unicodeLicence = readFileSync(new URL('scripts/unicode-license.txt', root), 'utf8').replace(/\r\n/g, '\n').trim();
 
@@ -93,7 +102,7 @@ const unicode = [
     '',
     'Unicode-3.0 · https://www.unicode.org/license.txt',
     '',
-    `Compiled in under this licence: the table of confusable characters made from the data of UTS #39 (https://www.unicode.org/reports/tr39/), Unicode ${unicodeVersion}${unicodeFrom.map(from => `; ${from}`).join('')}.`,
+    `Compiled in under this licence: the table of confusable characters made from the data of UTS #39 (https://www.unicode.org/reports/tr39/), Unicode ${unicodeVersion}; the ranges of the Han script in Kimi's pre-tokenizer, from Scripts.txt (https://www.unicode.org/Public/${hanVersion}/ucd/Scripts.txt), Unicode ${hanVersion}${unicodeFrom.map(from => `; ${from}`).join('')}.`,
     '',
     '```',
     unicodeLicence,

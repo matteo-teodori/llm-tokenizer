@@ -54,14 +54,14 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
   they looked up: such text could count a token or more off, either way.
   They now read them as the model does (`@huggingface/tokenizers` 0.2.0,
   `gpt-tokenizer` 4.1.2).
-- **OpenAI's models count characters new in Unicode 16.0 and 17.0 as
-  their tokenizer does**, and `'ſ` after a word, which it takes for `'s`.
-  VS Code reads character classes from its own Unicode tables, 15.1 in VS
-  Code 1.105 and 17.0 in 1.149, where OpenAI's tokenizer reads 16.0's, so
-  an Egyptian hieroglyph new in 16.0 or a CJK Extension J character new in
-  17.0, beside an apostrophe or a punctuation mark, could count a token or
-  two off. They are now read with 16.0's tables on every VS Code
-  (`gpt-tokenizer` 4.1.2).
+- **OpenAI's models and Kimi count characters new in Unicode 16.0 and 17.0
+  as their tokenizers do**, and `'ſ` after a word, which those take for
+  `'s`. VS Code reads character classes from its own Unicode tables, 15.1
+  in VS Code 1.105 and 17.0 in 1.149, where these tokenizers read 16.0's,
+  so an Egyptian hieroglyph new in 16.0 or a CJK Extension J character new
+  in 17.0, beside an apostrophe or a punctuation mark, could count a token
+  or two off. Both now read 16.0's tables on every VS Code
+  (`gpt-tokenizer` 4.1.2, whose tables Kimi's pattern reads too).
 - **Hy3 counts text with Windows line endings as its own tokenizer
   does.** Its vocabulary has no symbol for the carriage return, which that
   tokenizer drops before joining the symbols either side of it, and the

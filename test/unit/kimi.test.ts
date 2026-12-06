@@ -7,6 +7,17 @@ import { countWithCore, evictKimiCore, kimiCore, parseRankFile, splitRegex } fro
 const FIXTURES = path.join(__dirname, '..', '..', '..', 'test', 'fixtures', 'kimi');
 const rankFile = (): string => fs.readFileSync(path.join(FIXTURES, 'tiktoken.model'), 'utf8');
 
+/**
+ * The pieces Kimi's pre-tokenizer splits `text` into, by both of the ways the
+ * engine splits with it: `match` for text of up to 1,048,576 UTF-16 code
+ * units, `matchAll` above.
+ */
+const splitByKimi = (text: string): string[] => {
+    const pieces = [...text.matchAll(splitRegex())].map(m => m[0]);
+    assert.deepStrictEqual(text.match(splitRegex()) ?? [], pieces, `match splits ${JSON.stringify(text)} otherwise`);
+    return pieces;
+};
+
 suite('Kimi pre-tokenizer', () => {
     /**
      * Moonshot's pattern uses four constructs JavaScript does not have as
@@ -27,7 +38,7 @@ suite('Kimi pre-tokenizer', () => {
         assert.ok(reference.length >= 20, 'the reference set should be substantial');
 
         for (const { text, pieces } of reference) {
-            const mine = [...text.matchAll(splitRegex())].map(m => m[0]);
+            const mine = splitByKimi(text);
             assert.deepStrictEqual(
                 mine,
                 pieces,
@@ -39,7 +50,7 @@ suite('Kimi pre-tokenizer', () => {
     test('keeps Han apart from surrounding script', () => {
         // The whole point of the `--[\p{Script=Han}]` difference: Han runs are
         // their own piece and never merge into a neighbouring Latin word.
-        const pieces = [...'ab漢字cd'.matchAll(splitRegex())].map(m => m[0]);
+        const pieces = splitByKimi('ab漢字cd');
         assert.ok(pieces.includes('漢字'), pieces.join('|'));
     });
 
@@ -48,18 +59,48 @@ suite('Kimi pre-tokenizer', () => {
         // U+0085 is whitespace to the reference and not to JavaScript, and
         // U+FEFF is the reverse. Spelling out `\p{White_Space}` is what makes
         // these two split like Moonshot's pattern rather than merely near it.
-        const split = (text: string): string[] => [...text.matchAll(splitRegex())].map(m => m[0]);
+        assert.deepStrictEqual(splitByKimi('line\u0085next'), ['line', '\u0085next']);
+        assert.deepStrictEqual(splitByKimi('\uFEFF_x'), ['\uFEFF_', 'x']);
+    });
 
-        assert.deepStrictEqual(split('line\u0085next'), ['line', '\u0085next']);
-        assert.deepStrictEqual(split('\uFEFF_x'), ['\uFEFF_', 'x']);
+    test("matches a contraction in every case Rust's regex folds to it, `'ſ` for `'s` too", () => {
+        // `(?i:'s)` folds as Rust's regex does, and U+017F, the long s, folds
+        // to `s`: Moonshot's tokenizer keeps `'ſ` with the word before it.
+        // Split by tiktoken.
+        for (const text of [" I'\u017F", "IT'\u017F", "don'\u017F"]) {
+            assert.deepStrictEqual(splitByKimi(text), [text]);
+        }
+    });
+
+    test("reads its classes as Unicode 16.0 has them, which is tiktoken's, whatever the runtime's", () => {
+        // Code points 16.0 classes otherwise than 15.1, VS Code 1.105's, or
+        // 17.0, 1.149's: between them, each class the pattern reads is read
+        // from the runtime's tables in one of the two runtimes the suite runs
+        // in, and these come apart. Split by tiktoken.
+        const cases: [string, string[], string][] = [
+            // Unassigned in 16.0; Han, and so a letter, in 17.0.
+            ["it\u{3291F}'s", ['it', "\u{3291F}'", 's'], 'U+3291F, CJK Extension J'],
+            // A digit in 16.0; unassigned in 15.1.
+            ['\u{10D40}'.repeat(4), ['\u{10D40}'.repeat(3), '\u{10D40}'], 'U+10D40, Garay digit zero'],
+            // Unassigned in 16.0; a digit in 17.0.
+            ['\u{11DE0}'.repeat(4), ['\u{11DE0}'.repeat(4)], 'U+11DE0, Tolong Siki digit zero'],
+            // An uppercase letter in 16.0; unassigned in 15.1.
+            ['\u1C89Ab', ['\u1C89Ab'], 'U+1C89, Cyrillic capital tje'],
+            // A lowercase letter in 16.0; unassigned in 15.1.
+            ['\u1C8AAb', ['\u1C8A', 'Ab'], 'U+1C8A, Cyrillic small tje'],
+            // A letter in 16.0, of both cases' classes; unassigned in 15.1.
+            ["it\u{13460}'s", ["it\u{13460}'s"], 'U+13460, an Egyptian hieroglyph'],
+        ];
+        for (const [text, pieces, which] of cases) {
+            assert.deepStrictEqual(splitByKimi(text), pieces, which);
+        }
     });
 
     test('matches contractions in either case', () => {
         // `(?i:'s|'t|…)` has no JavaScript equivalent, so both cases are
         // spelled out; dropping one would split "CAN'T" differently to "can't".
         for (const [text, expected] of [["don't", "don't"], ["DON'T", "DON'T"]] as const) {
-            const pieces = [...text.matchAll(splitRegex())].map(m => m[0]);
-            assert.deepStrictEqual(pieces, [expected]);
+            assert.deepStrictEqual(splitByKimi(text), [expected]);
         }
     });
 
