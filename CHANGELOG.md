@@ -4,7 +4,7 @@ All notable changes to the "LLM Tokenizer" extension will be documented in this 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
-## [2.6.0] - 2026-12-04
+## [2.6.0] - 2026-12-06
 
 ### Added
 - **Codex's accounts.** Codex writes, from version 0.157, the ChatGPT user
