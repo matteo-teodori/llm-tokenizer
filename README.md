@@ -137,7 +137,7 @@ vocabulary it shares with the rest of GLM-5.
 1. **Open a file**: Token count appears in Status Bar (bottom right)
 2. **Click Status Bar item** to change model
 3. **Right-click a single file** → **Count Tokens** (shows a popup notification with the token count)
-4. **Right-click a folder** (or multiple files) → **Count Tokens** (opens a summary showing where the tokens are, by folder and by language)
+4. **Right-click a folder** (or multiple files) → **Count Tokens** (opens a summary showing where the tokens are, by folder and by language, and each file's tokens: **Copy** puts the files listed, path and tokens, on the clipboard, and **Export CSV…** saves them to a file you choose, which it names `token-summary-<workspace>-<day>.csv`)
 5. **Select text** in editor → **Count Tokens** to count only the selection
 
 ### Configuration
