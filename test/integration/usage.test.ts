@@ -23,7 +23,7 @@ suite('Claude Code usage, in the editor', () => {
         await vscode.window.tabGroups.close(usageTabs());
     });
 
-    test('Show Claude Code Usage opens one panel, and reuses it, while the feature is off', async () => {
+    test('Show Agent Usage opens one panel, and reuses it, while the feature is off', async () => {
         assert.strictEqual(vscode.workspace.getConfiguration('llm-tokenizer').get('enableClaudeCodeUsage'), false);
         await vscode.commands.executeCommand('llm-tokenizer.showClaudeCodeUsage');
         await vscode.commands.executeCommand('llm-tokenizer.showClaudeCodeUsage');

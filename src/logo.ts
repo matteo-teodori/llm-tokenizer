@@ -1,7 +1,7 @@
 /**
  * The logo's T at icon size, which scripts/logo-icons.mjs makes from
  * icon.png: the tab icon of the extension's pages. The manifest names the
- * same files for the editor title's Show Claude Code Usage.
+ * same files for the editor title's Show Agent Usage.
  */
 
 import * as vscode from 'vscode';

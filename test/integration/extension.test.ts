@@ -453,7 +453,7 @@ suite('extension', () => {
         // reads and keeps. Not for everyone, most of whom count tokens for
         // other models.
         const title = manifest.contributes.menus['editor/title']?.find(item => item.command === 'llm-tokenizer.showClaudeCodeUsage');
-        assert.ok(title?.group?.startsWith('navigation'), 'Show Claude Code Usage is not a button in the editor title');
+        assert.ok(title?.group?.startsWith('navigation'), 'Show Agent Usage is not a button in the editor title');
         assert.strictEqual(
             title?.when,
             'config.llm-tokenizer.enableClaudeCodeUsage || config.llm-tokenizer.enableCodexUsage || llm-tokenizer.agentInstalled',

@@ -1,6 +1,6 @@
 /**
  * The logo's T, at icon size, from icon.png itself: what the extension's pages
- * show in their tabs, and the editor title shows for Show Claude Code Usage.
+ * show in their tabs, and the editor title shows for Show Agent Usage.
  *
  *   node scripts/logo-icons.mjs    rewrite media/logo-dark.png and logo-light.png
  *
