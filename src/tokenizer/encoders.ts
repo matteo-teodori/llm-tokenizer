@@ -46,6 +46,12 @@ export interface HfSpec {
     kind: 'hf';
     /** Hugging Face repo holding a downloadable `tokenizer.json`. Must be ungated. */
     repo: string;
+    /**
+     * The folder in the repo that holds it, where that is not the root: Qwen4
+     * keeps its own tiktoken table at the root and a tokenizer.json in
+     * `tokenizer-compat/`. Hugging Face's loaders call it `subfolder` too.
+     */
+    subfolder?: string;
     /** The commit it is read at, and its file's hash: see `PinnedSource`. */
     revision: string;
     keptSha256: string;
@@ -65,21 +71,23 @@ export interface TiktokenModelSpec {
     kind: 'tiktokenModel';
     /** Hugging Face repo holding a downloadable `tiktoken.model`. Must be ungated. */
     repo: string;
+    subfolder?: string;
     revision: string;
     keptSha256: string;
     fallback: HeuristicSpec;
 }
 
 /**
- * Where a downloaded vocabulary comes from: a repo at one commit, never at
- * whatever its main branch holds now, so a change upstream never changes a
- * count until the registry moves to it. `keptSha256` is the SHA-256 of the
+ * Where a downloaded vocabulary comes from: a repo, and a folder in it where
+ * the file is not at the root, at one commit, never at whatever its main
+ * branch holds now, so a change upstream never changes a count until the
+ * registry moves to it. `keptSha256` is the SHA-256 of the
  * file as the store keeps it, and is checked on every download and every
  * read: tokenizer.json as `JSON.stringify` writes it out again once parsed,
  * which is not the published file's own hash, and tiktoken.model as it is.
  * `scripts/pin-tokenizers.mjs` works out both for a registry refresh.
  */
-export type PinnedSource = Pick<HfSpec, 'repo' | 'revision' | 'keptSha256'>;
+export type PinnedSource = Pick<HfSpec, 'repo' | 'subfolder' | 'revision' | 'keptSha256'>;
 
 export interface HeuristicSpec {
     kind: 'heuristic';

@@ -786,6 +786,36 @@ suite('tokenizer service', () => {
         }
     });
 
+    test('a vocabulary in a folder of its repo is read from that folder, and kept under the repo', async () => {
+        // Qwen4 keeps its tokenizer.json in tokenizer-compat/; asked for at
+        // the repo's root, Hugging Face answers 404.
+        const llama = model('llama-3.3-70b');
+        assert.ok(llama.encoder.kind === 'hf');
+        const fixture = path.join(FIXTURES, 'tokenizer', 'tokenizer.json');
+        const spec = {
+            ...llama.encoder,
+            subfolder: 'tokenizer-compat',
+            keptSha256: keptSha256(JSON.stringify(JSON.parse(readFileSync(fixture, 'utf8')))),
+        };
+        const asked: string[] = [];
+        const original = globalThis.fetch;
+        globalThis.fetch = (url: string | URL | Request) => {
+            const asking = url instanceof Request ? url.url : url.toString();
+            asked.push(asking);
+            const body = readFileSync(path.join(FIXTURES, 'tokenizer', path.basename(asking)));
+            return Promise.resolve(new Response(body, { status: 200, headers: { 'content-length': String(body.length) } }));
+        };
+        try {
+            assert.ok((await store.fetch(spec)).kind === 'hf');
+            const at = `https://huggingface.co/${spec.repo}/resolve/${spec.revision}/tokenizer-compat/`;
+            assert.deepStrictEqual(asked.sort(), [`${at}tokenizer.json`, `${at}tokenizer_config.json`]);
+            // Another window's store finds it where this one kept it.
+            assert.strictEqual(await new TokenizerStore(storageUri).isDownloaded(spec), true);
+        } finally {
+            globalThis.fetch = original;
+        }
+    });
+
     test('a cache file is never left half-written', async () => {
         // A rank table parses line by line, so a torn write leaves a plausible
         // but short table that reads back as an exact tokenizer for as long as

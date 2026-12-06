@@ -3,10 +3,11 @@
  * says where each repository's main branch has moved since.
  *
  *   npm run compile && node scripts/pin-tokenizers.mjs
- *   node scripts/pin-tokenizers.mjs owner/name [owner/name:tiktoken.model …]
+ *   node scripts/pin-tokenizers.mjs owner/name [owner/name/folder] [owner/name:tiktoken.model …]
  *
  * With repos named, it prints the pin each would take at its main branch, for
- * a model not in the registry yet. For a registry refresh, not for CI: it downloads every vocabulary the
+ * a model not in the registry yet; a path past the repo's name is the folder
+ * that holds the file, its `subfolder`. For a registry refresh, not for CI: it downloads every vocabulary the
  * registry names, 3–35 MB each, from huggingface.co. For each repository it
  * prints whether the pinned file is still the one the registry names, and,
  * when main has moved, whether the vocabulary there differs, with the pin it
@@ -26,9 +27,10 @@ const HF = 'https://huggingface.co';
 const sha256 = text => createHash('sha256').update(text).digest('hex');
 const mainOf = async repo => (await (await fetch(`${HF}/api/models/${repo}/revision/main`)).json()).sha;
 
-/** The file at `revision`, with both hashes. */
-async function vocabulary(repo, kind, revision) {
-    const file = kind === 'tiktokenModel' ? 'tiktoken.model' : 'tokenizer.json';
+/** The file at `revision`, in `subfolder` if it is not at the root, with both hashes. */
+async function vocabulary(repo, kind, revision, subfolder) {
+    const name = kind === 'tiktokenModel' ? 'tiktoken.model' : 'tokenizer.json';
+    const file = subfolder ? `${subfolder}/${name}` : name;
     const response = await fetch(`${HF}/${repo}/resolve/${revision}/${file}`);
     if (!response.ok) {
         throw new Error(`${file} at ${revision.slice(0, 12)}: HTTP ${response.status}`);
@@ -43,11 +45,15 @@ async function vocabulary(repo, kind, revision) {
 const named = process.argv.slice(2);
 if (named.length > 0) {
     for (const spec of named) {
-        const [repo, file] = spec.split(':');
+        const [path, file] = spec.split(':');
+        const [owner, name, ...folder] = path.split('/');
+        const repo = `${owner}/${name}`;
+        const subfolder = folder.join('/') || undefined;
         const kind = file === 'tiktoken.model' ? 'tiktokenModel' : 'hf';
         const main = await mainOf(repo);
-        const pin = await vocabulary(repo, kind, main);
-        console.log(`${repo}\n    revision: '${main}', keptSha256: '${pin.kept}' (published ${pin.published})`);
+        const pin = await vocabulary(repo, kind, main, subfolder);
+        const at = subfolder ? `subfolder: '${subfolder}', ` : '';
+        console.log(`${repo}\n    ${at}revision: '${main}', keptSha256: '${pin.kept}' (published ${pin.published})`);
     }
     process.exit(0);
 }
@@ -68,9 +74,9 @@ for (const { encoder } of MODELS) {
 }
 
 let mismatches = 0;
-for (const { repo, kind, revision, keptSha256 } of sources.values()) {
+for (const { repo, kind, subfolder, revision, keptSha256 } of sources.values()) {
     try {
-        const pinned = await vocabulary(repo, kind, revision);
+        const pinned = await vocabulary(repo, kind, revision, subfolder);
         if (pinned.kept !== keptSha256) {
             mismatches++;
             console.log(`✗ ${repo}: the file at ${revision.slice(0, 12)} is not the one pinned`);
@@ -81,7 +87,7 @@ for (const { repo, kind, revision, keptSha256 } of sources.values()) {
             console.log(`✓ ${repo}: pinned at main`);
             continue;
         }
-        const now = await vocabulary(repo, kind, main);
+        const now = await vocabulary(repo, kind, main, subfolder);
         console.log(
             now.kept === keptSha256
                 ? `✓ ${repo}: main has moved to ${main}, with the same vocabulary`

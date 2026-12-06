@@ -119,8 +119,10 @@ For the encoder:
   Models may share a repo only when their `tokenizer.json` files are
   byte-identical: compare sha256 hashes, never sizes. Pin the repo to the
   commit you checked, with its `revision` and `keptSha256`:
-  `node scripts/pin-tokenizers.mjs` prints both for wherever main is now. An
-  API model that
+  `node scripts/pin-tokenizers.mjs owner/name` prints both for wherever main
+  is now. Where the repo keeps the file in a folder rather than at its root,
+  as Qwen4's keeps it in `tokenizer-compat/`, name the folder as its
+  `subfolder`, and to the script as `owner/name/folder`. An API model that
   publishes no tokenizer of its own may use an open checkpoint's repo only when
   the provider says first-hand that it is, or is based on, that checkpoint:
   Qwen's "official version based on", Zhipu documenting FlashX under Flash's

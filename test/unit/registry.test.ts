@@ -137,12 +137,18 @@ suite('model registry', () => {
         assert.strictEqual(fallback.encoder.kind, 'tiktoken');
     });
 
-    test('Hugging Face encoders name a plausible repo and carry a fallback', () => {
+    test('downloaded vocabularies name a plausible repo and folder, and carry a fallback', () => {
+        // Rank tables too: a pin of either kind can name a folder.
         for (const model of MODELS) {
-            if (model.encoder.kind !== 'hf') {
+            if (!isDownloadable(model.encoder)) {
                 continue;
             }
             assert.match(model.encoder.repo, /^[\w.-]+\/[\w.-]+$/, `${model.id} has a malformed repo`);
+            // A folder in the repo, never a way out of it or a path from its root.
+            const { subfolder } = model.encoder;
+            if (subfolder !== undefined) {
+                assert.match(subfolder, /^[\w-]+(\.[\w-]+)*(\/[\w-]+(\.[\w-]+)*)*$/, `${model.id} has a malformed subfolder`);
+            }
             assert.ok(
                 model.encoder.fallback.charsPerToken > 1 && model.encoder.fallback.charsPerToken < 10,
                 `${model.id} has an implausible fallback ratio`,
@@ -483,7 +489,9 @@ suite('registry data that the manifest depends on', () => {
             }
             assert.match(encoder.revision, /^[0-9a-f]{40}$/, `${model.id} names no commit`);
             assert.match(encoder.keptSha256, /^[0-9a-f]{64}$/, `${model.id} names no hash`);
-            const pin = `${encoder.revision} ${encoder.keptSha256}`;
+            // The folder is part of the pin: the store keeps a repo's file under
+            // the repo's name, wherever in it the file was.
+            const pin = `${encoder.subfolder ?? ''} ${encoder.revision} ${encoder.keptSha256}`;
             assert.strictEqual(pins.get(encoder.repo) ?? pin, pin, `${encoder.repo} is pinned two ways`);
             pins.set(encoder.repo, pin);
         }
