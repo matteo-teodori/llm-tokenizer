@@ -23,6 +23,15 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
   That makes 90 models across 13 providers, 55 of them counted with the
   model's own tokenizer.
 
+### Fixed
+- **A byte-order mark inside a .gitignore no longer leaves the whole folder
+  uncounted.** A line holding only one, anywhere but the first line, made
+  every file in the folder ignored, so the project total and Count Tokens
+  left all of it out. A .gitignore is now matched as git matches it in
+  this and three more cases: a mark before a name is part of the name, a
+  line holding only `!` no longer brings back what the lines before it
+  ignore, and `***/` works like `**/`.
+
 ## [2.6.0] - 2026-12-06
 
 ### Added

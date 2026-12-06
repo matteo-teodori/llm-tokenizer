@@ -125,6 +125,46 @@ suite('gitignore handling', () => {
         assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'keep.log'), false), false);
     });
 
+    test('a byte-order mark further down ignores what git ignores, not the whole folder', async () => {
+        // git takes a mark off the start of the file only. ignore 7.0.8 took
+        // one off the start of every line, so a line holding nothing else
+        // became a pattern that matched every path, and no file in the folder
+        // was counted; one before a name was dropped too, where git keeps it as
+        // part of the name. git 2.50 check-ignore gives exactly this.
+        const { context, root } = await contextFor('a.txt\n\uFEFF\n\uFEFFb.txt\n');
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'a.txt'), false), true);
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'b.txt'), false), false);
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'c.txt'), false), false);
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'src'), true), false);
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'src', 'x.ts'), false), false);
+    });
+
+    test('a byte-order mark is taken off the start of the file once, as git takes it', async () => {
+        // The file's own mark goes, and a second, or one that starts the line
+        // after a line left out, is part of the name. git 2.50 check-ignore
+        // gives exactly this.
+        const isIgnored = (context: FolderContext, root: vscode.Uri, name: string): boolean =>
+            context.isIgnored(vscode.Uri.joinPath(root, name), false);
+        const one = await contextFor('\uFEFFa.txt\n');
+        assert.strictEqual(isIgnored(one.context, one.root, 'a.txt'), true, 'one mark');
+        const two = await contextFor('\uFEFF\uFEFFa.txt\n');
+        assert.strictEqual(isIgnored(two.context, two.root, 'a.txt'), false, 'two marks');
+        assert.strictEqual(isIgnored(two.context, two.root, '\uFEFFa.txt'), true, 'two marks, the second kept');
+        const after = await contextFor(`${'**/q/'.repeat(3)}**/z\n\uFEFFb.txt\n`);
+        assert.strictEqual(isIgnored(after.context, after.root, 'b.txt'), false, 'after a line left out');
+        assert.strictEqual(isIgnored(after.context, after.root, '\uFEFFb.txt'), true, 'after a line left out, kept');
+    });
+
+    test('a CR before the LF ending a line is taken off, and only that one, as git takes it', async () => {
+        // git 2.50 check-ignore: `b.txt` CRLF ignores b.txt; `a.txt` CR CR LF
+        // keeps a CR in the pattern, so it ignores a name ending in one.
+        const crlf = await contextFor('b.txt\r\n');
+        assert.strictEqual(crlf.context.isIgnored(vscode.Uri.joinPath(crlf.root, 'b.txt'), false), true, 'CRLF');
+        const twice = await contextFor('a.txt\r\r\n');
+        assert.strictEqual(twice.context.isIgnored(vscode.Uri.joinPath(twice.root, 'a.txt'), false), false, 'CR CR LF');
+        assert.strictEqual(twice.context.isIgnored(vscode.Uri.joinPath(twice.root, 'a.txt\r'), false), true, 'CR CR LF, one kept');
+    });
+
     test("a pattern with more than three '**' is not applied, and costs nothing on a deep path", async () => {
         // This line, and one file 36 folders deep, held the extension host's
         // thread for 16 s in ignore 7.0.8: a repository's own .gitignore.

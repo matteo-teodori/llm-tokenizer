@@ -21,19 +21,28 @@ const MAX_IGNORE_FILE_BYTES = 1 << 20;
 
 /**
  * The most `**` an ignore pattern may have. Each one more multiplies the
- * matcher's work on a deep path by about five: measured with ignore 7.0.8 on
- * a path 40 folders deep, 1.2 ms at three, 42 ms at five, 950 ms at seven,
- * for every file the scan meets, on the extension host's thread. One line in
- * a repository's .gitignore could otherwise stop every extension in the
- * window for seconds at each scan. Real patterns have one or two.
+ * matcher's work on a deep path by about five: measured with ignore 7.0.17 on
+ * a path 40 folders deep, the first file under it, which decides its folders
+ * too, took 1.2 ms at three, 42 ms at five and 0.95 s at seven (7.0.8 took the
+ * same), and each file after it, whose folders the matcher keeps, about
+ * 0.08 ms, 5 ms and 0.16 s, all on the extension host's thread. One line in a
+ * repository's .gitignore could otherwise stop every extension in the window
+ * for seconds at each scan. Real patterns have one or two.
  */
 const MAX_GLOBSTARS = 3;
 
-/** The lines of an ignore file the matcher can afford: the rest are not applied. */
+/**
+ * The lines of an ignore file the matcher can afford: the rest are not applied.
+ * Split at LF alone, so that a line keeps its CR and the matcher takes off the
+ * one before each LF, as git does: a line ending CR CR LF keeps the other in
+ * its pattern, as in git. A line left out is left blank, not removed, so the
+ * line after it never becomes the first: a byte-order mark there is part of a
+ * name, and only the file's first line loses one.
+ */
 function affordablePatterns(text: string): string {
     return text
-        .split(/\r?\n/)
-        .filter(line => (line.match(/\*\*/g)?.length ?? 0) <= MAX_GLOBSTARS)
+        .split('\n')
+        .map(line => ((line.match(/\*\*/g)?.length ?? 0) <= MAX_GLOBSTARS ? line : ''))
         .join('\n');
 }
 
@@ -41,13 +50,18 @@ function affordablePatterns(text: string): string {
  * An ignore file's text, when it is a regular file of a sensible size. A
  * repository can check out a link to /dev/zero, or a FIFO, as its .gitignore:
  * read whole, either would hold the scan, or fill the memory.
+ *
+ * Decoded with its byte-order mark kept: the matcher takes one off the start
+ * of the text, as git takes one off the start of the file, and a decoder that
+ * took it first would leave the matcher a second to take, which git keeps as
+ * part of the first name.
  */
 async function readIgnoreFile(uri: vscode.Uri): Promise<string | undefined> {
     const stat = await vscode.workspace.fs.stat(uri);
     if (stat.type !== vscode.FileType.File || stat.size > MAX_IGNORE_FILE_BYTES) {
         return undefined;
     }
-    return new TextDecoder().decode(await vscode.workspace.fs.readFile(uri));
+    return new TextDecoder('utf-8', { ignoreBOM: true }).decode(await vscode.workspace.fs.readFile(uri));
 }
 
 /** Why a file was not counted, shown in the summary. */

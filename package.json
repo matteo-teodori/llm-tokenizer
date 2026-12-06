@@ -527,7 +527,7 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.9.1",
     "gpt-tokenizer": "^4.0.0",
-    "ignore": "^7.0.8",
+    "ignore": "^7.0.17",
     "mocha": "^11.7.6",
     "ovsx": "^1.1.1",
     "typescript": "^5.9.3",
