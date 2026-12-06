@@ -113,9 +113,9 @@ suite('model registry', () => {
         // and Anthropic documents the undated id as that snapshot's alias.
         assert.strictEqual(modelById('claude-haiku-4-5-20251001')?.label, 'Claude Haiku 4.5');
         assert.strictEqual(modelById('claude-opus-4-5-20251101')?.label, 'Claude Opus 4.5');
-        assert.strictEqual(modelById('claude-sonnet-4-5-20250929')?.label, 'Claude Sonnet 4.5');
         assert.strictEqual(modelById('claude-opus-5-5')?.label, 'Claude Opus 5.5');
         // A retired model is not credited to its replacement, dated or not.
+        assert.strictEqual(modelById('claude-sonnet-4-5-20250929'), undefined);
         assert.strictEqual(modelById('claude-3-5-sonnet-20241022'), undefined);
         assert.strictEqual(modelById('claude-3.5-sonnet'), undefined);
         // Only a Claude id, and only a whole eight-digit date.
@@ -236,7 +236,8 @@ suite('model registry', () => {
     });
 
     test('a retired id migrates to the replacement its provider names', () => {
-        // Each provider's own deprecation page, read 2026-11-12. Following the
+        // Each provider's own deprecation page, read 2026-11-12, and the newer
+        // pairs again on 2026-12-06. Following the
         // provider puts a saved choice on the model its user calls next, where
         // a model of the registry's choosing need not be. A deprecated model,
         // still served, stays listed until it is shut down.
@@ -249,18 +250,25 @@ suite('model registry', () => {
             ['gpt-4', 'gpt-5.6-sol'],
             ['gpt-3.5-turbo', 'gpt-5.6-terra'],
             // Anthropic, the newest of each line (the Claude API models reference).
+            ['claude-sonnet-4-5', 'claude-sonnet-5-5'],
             ['claude-3-opus', 'claude-opus-5-5'],
             ['claude-3.7-sonnet', 'claude-sonnet-5-5'],
             ['claude-3.5-sonnet', 'claude-sonnet-5-5'],
             ['claude-3-haiku', 'claude-haiku-5-5'],
-            // Google shut 2.0 Flash down on 2026-06-01 (aistudio.google.com/docs/deprecations).
+            // Google shut 2.0 Flash down on 2026-06-01, and has routed 2.5 Pro
+            // and 2.5 Flash since 2026-12-01 (aistudio.google.com/docs/deprecations).
             ['gemini-2.0-flash', 'gemini-3.6-flash'],
-            // xAI serves the retired fast families with Grok 4.3, and Grok Code
-            // Fast with Grok Build (docs.x.ai, the May 15 retirement).
+            ['gemini-2.5-pro', 'gemini-3.8-flash'],
+            ['gemini-2.5-flash', 'gemini-3.5-flash-lite'],
+            // xAI serves the retired fast families with Grok 4.3 (docs.grok.com,
+            // the May 15 retirement). Grok Build 0.1, which served Grok Code
+            // Fast, reached its end of life on 2026-11-19 with no replacement
+            // named: both go to Grok 4.7, the model xAI gives for code.
             ['grok-4-fast', 'grok-4.3'],
             ['grok-4-1-fast', 'grok-4.3'],
             ['grok-3', 'grok-4.3'],
-            ['grok-code-fast-1', 'grok-build-0.1'],
+            ['grok-build-0.1', 'grok-4.7'],
+            ['grok-code-fast-1', 'grok-4.7'],
             // MiniMax serves the preview's name with M3.1 Flash, and routed its
             // plans' requests for M2.7 and M2.5 there before retiring them on
             // 2026-11-18. It names no replacement for M2.1 and M2, which go
@@ -276,6 +284,9 @@ suite('model registry', () => {
             ['minimax-m2', 'MiniMax-M3.1-Flash'],
             // Moonshot named K3 when it retired K2.5.
             ['kimi-k2.5', 'kimi-k3'],
+            // Tencent switched the preview's requests to Hy4 when it took it
+            // offline on 2026-12-07.
+            ['hy4-preview', 'hy4'],
         ];
 
         const ids = new Set(MODELS.map(m => m.id));

@@ -1,5 +1,5 @@
 /**
- * The model registry (November 2026).
+ * The model registry (December 2026).
  *
  * Every id here was checked against a live first-party source. v1.3.0 shipped
  * ids its providers never used — `grok-4.2` and `grok-4.1-fast` are not xAI's
@@ -278,11 +278,6 @@ const HF = {
         revision: 'a960ebc3da325ba167f069f76c41eb62c9280d22',
         keptSha256: '813f61e338a0d897442fa2c408a08cde88c2d4fd5066f56fcf82cc60085f23ec',
     },
-    hunyuan4: {
-        repo: 'tencent/Hy4-preview',
-        revision: '705d81ee51566a186d645b74c974d642ef2828fe',
-        keptSha256: '78f27a91f96e1d64abecfcb5eaec0e291193e01594a1535ddff5e6deedf0df84',
-    },
     /**
      * The Llama placeholder suits Meta's open-weight models: on the corpus
      * above Muse Glimmer measures 4.155 chars/token, as Muse Spark Open does,
@@ -379,14 +374,15 @@ export const MODELS: ModelInfo[] = [
     { id: 'gpt-5.2', label: 'GPT-5.2', provider: 'OpenAI', contextLimit: 272_000, encoder: { kind: 'tiktoken', encoding: 'o200k_base' } },
     { id: 'gpt-5.1', label: 'GPT-5.1', provider: 'OpenAI', contextLimit: 272_000, encoder: { kind: 'tiktoken', encoding: 'o200k_base' } },
     // Deprecated, and still served until (api/docs/deprecations, read
-    // 2026-11-12): gpt-5 and o3 2026-12-11 (OpenAI's replacement is
-    // gpt-5.6-sol), gpt-4o, gpt-4o-mini and gpt-4.1 2027-01-14 (gpt-6-luna),
-    // gpt-5.1 and gpt-5.3-codex 2027-04-01 (gpt-6-sol). Each stays until then,
+    // 2026-12-06): gpt-5 and o3 2026-12-11 (OpenAI's replacement is
+    // gpt-6.2-sol), gpt-4o, gpt-4o-mini and gpt-4.1 2027-01-14 (gpt-6-luna),
+    // gpt-5.1 and gpt-5.3-codex 2027-04-01 (gpt-6.2-sol; it named gpt-6-sol on
+    // 2026-11-12, and gpt-5.6-sol for gpt-5 and o3). Each stays until then,
     // and goes, with an alias to its replacement, at the first refresh after
     // its date, every alias that names it re-pointed: `o3-pro` names o3, and
-    // OpenAI names gpt-5.6-sol for both. The models OpenAI shut down on
+    // OpenAI names gpt-6.2-sol for both. The models OpenAI shut down on
     // 2026-10-23, o4-mini, GPT-4 Turbo and GPT-3.5 Turbo among them, alias to
-    // the substitutes it names.
+    // the substitutes it named then.
     //
     // gpt-4.1, gpt-4o, gpt-4o-mini and o3 publish no input cap either, yet keep
     // their whole window. The rule above carries the caps OpenAI publishes for
@@ -442,10 +438,10 @@ export const MODELS: ModelInfo[] = [
     // Opus 4.7 or later with its native 1M window". Both read 2026-10-10.
     { id: 'claude-opus-4-6', label: 'Claude Opus 4.6', provider: 'Anthropic', contextLimit: 1_000_000, claudeCodeBaseContext: 200_000, encoder: { kind: 'heuristic', charsPerToken: CLAUDE_LEGACY } },
     { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', provider: 'Anthropic', contextLimit: 1_000_000, claudeCodeBaseContext: 200_000, encoder: { kind: 'heuristic', charsPerToken: CLAUDE_LEGACY } },
+    // Deprecated: Anthropic retires it on 2027-01-22 and suggests
+    // claude-opus-5-5 in its place (the Claude API's models reference, read
+    // 2026-12-06). It stays until then, and goes, aliased there, after.
     { id: 'claude-opus-4-5', label: 'Claude Opus 4.5', provider: 'Anthropic', contextLimit: 200_000, encoder: { kind: 'heuristic', charsPerToken: CLAUDE_LEGACY } },
-    // Deprecated on 2026-09-30: Anthropic retires it on 2026-11-30 and names
-    // claude-sonnet-5-5 as the replacement. Remove it, with that alias, after.
-    { id: 'claude-sonnet-4-5', label: 'Claude Sonnet 4.5', provider: 'Anthropic', contextLimit: 200_000, encoder: { kind: 'heuristic', charsPerToken: CLAUDE_LEGACY } },
     { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', provider: 'Anthropic', contextLimit: 200_000, encoder: { kind: 'heuristic', charsPerToken: CLAUDE_LEGACY } },
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -455,15 +451,16 @@ export const MODELS: ModelInfo[] = [
     // ─────────────────────────────────────────────────────────────────────────
     // gemini-3.5-flash and gemini-3.7-flash are not shut down, but Google
     // routes their requests to gemini-3.6-flash and gemini-3.8-flash, so they
-    // are aliased to those below. 2.5 Pro and 2.5 Flash, deprecated on
-    // 2026-11-02, are routed to 3.8 Flash and 3.5 Flash-Lite from 2026-12-01
-    // (aistudio.google.com/docs/deprecations, read 2026-11-12): each stays
-    // until then, and goes, aliased there, at the first refresh after. Gemini 4
-    // Carbon's and Argon's windows are input and output together, with no
+    // are aliased to those below, as 2.5 Pro and 2.5 Flash are to 3.8 Flash and
+    // 3.5 Flash-Lite, where Google has routed them since 2026-12-01. Gemini 4
+    // Argon, deprecated on 2026-12-01, is routed to 4 Carbon from 2026-12-15,
+    // and 3.1 Flash-Lite shuts down on 2027-05-07
+    // (aistudio.google.com/docs/deprecations, read 2026-12-06): each stays
+    // until then, and goes, aliased to its replacement, at the first refresh
+    // after. Gemini 4's windows are input and output together, with no
     // separate input cap (aistudio.google.com/docs/models), and the SDK maps
-    // neither to a vocabulary. These are the Gemini API's dates: Google Cloud
-    // retires some sooner (3.6 Flash on 2026-11-19, the 2.5 models on
-    // 2026-10-20).
+    // none of them to a vocabulary. These are the Gemini API's dates: Google
+    // Cloud retires some sooner (3.6 Flash on 2026-11-19).
     { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
     { id: 'gemini-4-argon', label: 'Gemini 4 Argon', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
     { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
@@ -472,8 +469,6 @@ export const MODELS: ModelInfo[] = [
     { id: 'gemini-3.1-pro-preview', label: 'Gemini 3.1 Pro (preview)', provider: 'Google', contextLimit: 1_048_576, encoder: hf(HF.gemma4, GEMINI_UNMAPPED) },
     { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', provider: 'Google', contextLimit: 1_048_576, encoder: hf(HF.gemma4, GEMINI_UNMAPPED) },
     { id: 'gemini-3-flash-preview', label: 'Gemini 3 Flash (preview)', provider: 'Google', contextLimit: 1_048_576, encoder: hf(HF.gemma3, GEMINI_UNMAPPED) },
-    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', provider: 'Google', contextLimit: 1_048_576, encoder: hf(HF.gemma3, GEMINI_UNMAPPED) },
-    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', provider: 'Google', contextLimit: 1_048_576, encoder: hf(HF.gemma3, GEMINI_UNMAPPED) },
     { id: 'gemma-4-31b-it', label: 'Gemma 4 31B Instruct', provider: 'Google', contextLimit: 262_144, encoder: hf(HF.gemma4Large, GEMINI_UNMAPPED) },
     // Served by the Gemini API alongside 31B since 2026-04-02, with 31B's
     // tokenizer.json byte for byte (see HF.gemma4Large).
@@ -489,7 +484,6 @@ export const MODELS: ModelInfo[] = [
     { id: 'grok-4.5', label: 'Grok 4.5', provider: 'xAI', contextLimit: 500_000, encoder: { kind: 'heuristic', charsPerToken: GROK } },
     { id: 'grok-4.3', label: 'Grok 4.3', provider: 'xAI', contextLimit: 1_000_000, encoder: { kind: 'heuristic', charsPerToken: GROK } },
     { id: 'grok-4.20', label: 'Grok 4.20', provider: 'xAI', contextLimit: 1_000_000, encoder: { kind: 'heuristic', charsPerToken: GROK } },
-    { id: 'grok-build-0.1', label: 'Grok Build 0.1', provider: 'xAI', contextLimit: 256_000, encoder: { kind: 'heuristic', charsPerToken: GROK } },
 
     // ─────────────────────────────────────────────────────────────────────────
     // DeepSeek — exact. Reasoning is a mode of the model, not a separate one, so
@@ -643,20 +637,20 @@ export const MODELS: ModelInfo[] = [
 
     // `hunyuan-hy3` was never a Tencent id — it appears on none of their model
     // tables, on either the international or the China site. The real ids are
-    // `hy4`, `hy4-preview` and `hy3`, and Tencent publishes a "Maximum Input
-    // (Tokens)" column separately from the context window: 960k and 192k, where
-    // k is 1024 (the China docs write Hy4's window as "1024k", and 960k + 64k
-    // of output closes exactly to it).
+    // `hy4` and `hy3`, and Tencent publishes a "Maximum Input (Tokens)" column
+    // separately from the context window: 960k and 192k, where k is 1024 (the
+    // China docs write Hy4's window as "1024k", and 960k + 64k of output
+    // closes exactly to it).
     //
     // Hy4 left preview on 2026-11-04 with image understanding added, and its
     // weights are promised "in the coming days", so it is estimated with its
-    // preview's measured ratio, HY4_UNPUBLISHED, rather than counted with the
-    // preview's file: hash its tokenizer.json against the preview's (sha256
-    // ff67615d…) once it ships. hy4-preview, which Tencent takes offline on
-    // 2026-12-07 and switches to hy4 (cloud.tencent.com/announce/detail/2559),
-    // stays until then, and goes, aliased to it, at the first refresh after.
+    // preview's measured ratio, HY4_UNPUBLISHED. Tencent took hy4-preview
+    // offline on 2026-12-07 and switched its requests to hy4
+    // (cloud.tencent.com/announce/detail/2559), so it is aliased there. Hy3
+    // goes offline on 2026-12-30, Beijing time, its calls switched to Hy4
+    // Flash: it stays until then, and goes, aliased there, at the first
+    // refresh after.
     { id: 'hy4', label: 'Hy4', provider: 'Tencent', contextLimit: 983_040, encoder: { kind: 'heuristic', charsPerToken: HY4_UNPUBLISHED } },
-    { id: 'hy4-preview', label: 'Hy4 preview', provider: 'Tencent', contextLimit: 983_040, encoder: hf(HF.hunyuan4, 3.6) },
     { id: 'hy3', label: 'Hy3', provider: 'Tencent', contextLimit: 196_608, encoder: hf(HF.hunyuan, 3.6) },
 ];
 
@@ -684,11 +678,12 @@ export const MODEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
     'claude-4.6-opus': 'claude-opus-4-6',
     'claude-4.6-sonnet': 'claude-sonnet-4-6',
     'claude-4.5-opus': 'claude-opus-4-5',
-    'claude-4.5-sonnet': 'claude-sonnet-4-5',
+    'claude-4.5-sonnet': 'claude-sonnet-5-5',
     'claude-4.5-haiku': 'claude-haiku-4-5',
     // Retired Claude models, each to the model Anthropic suggests in its place,
     // the newest of its line (the Claude API's models reference, read
-    // 2026-11-12).
+    // 2026-11-12; Sonnet 4.5, retired on 2026-11-30, read 2026-12-06).
+    'claude-sonnet-4-5': 'claude-sonnet-5-5',
     'claude-3.7-sonnet': 'claude-sonnet-5-5',
     'claude-3.5-sonnet': 'claude-sonnet-5-5',
     'claude-3-opus': 'claude-opus-5-5',
@@ -715,23 +710,29 @@ export const MODEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
     // Routed by Google to their successors, which count as estimates.
     'gemini-3.5-flash': 'gemini-3.6-flash',
     'gemini-3.7-flash': 'gemini-3.8-flash',
-    // Shut down. Google names gemini-3.6-flash in 2.0 Flash's place, which is
-    // estimated, though 2.5 Flash shares 2.0's vocabulary. Its deprecation
-    // page no longer lists 1.5 Pro, which keeps the nearest Pro model.
+    'gemini-2.5-pro': 'gemini-3.8-flash',
+    'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+    // Shut down. Google names gemini-3.6-flash in 2.0 Flash's place. Its
+    // deprecation page no longer lists 1.5 Pro, which goes where the 2.5 Pro
+    // it was aliased to goes, so that a choice migrated before goes there too.
     'gemini-2.0-flash': 'gemini-3.6-flash',
-    'gemini-1.5-pro': 'gemini-2.5-pro',
+    'gemini-1.5-pro': 'gemini-3.8-flash',
 
     // xAI: grok-4.2 is no xAI id, and was taken for grok-4.20. grok-4-fast
     // and grok-4-1-fast are, and grok-4.1-fast is v1.3.0's spelling of the
     // latter: xAI retired both families on 2026-05-15 and serves their
-    // requests with grok-4.3, as it does grok-3's, and grok-code-fast-1's with
-    // grok-build-0.1 (docs.x.ai/developers/migration/may-15-retirement).
+    // requests with grok-4.3, as it does grok-3's
+    // (docs.grok.com/developers/migration/may-15-retirement). It served
+    // grok-code-fast-1's with grok-build-0.1, which reached its end of life
+    // on 2026-11-19 with no replacement named: both go to Grok 4.7, the model
+    // xAI's models page gives "for everything else, including code".
     'grok-4.2': 'grok-4.20',
     'grok-4-fast': 'grok-4.3',
     'grok-4-1-fast': 'grok-4.3',
     'grok-4.1-fast': 'grok-4.3',
     'grok-3': 'grok-4.3',
-    'grok-code-fast-1': 'grok-build-0.1',
+    'grok-build-0.1': 'grok-4.7',
+    'grok-code-fast-1': 'grok-4.7',
 
     // DeepSeek: reasoning folded into V4, and V4 Flash retired in favour of
     // V4.1 Flash on 2026-09-10 (DeepSeek routes the old id to it).
@@ -779,8 +780,10 @@ export const MODEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
     'MiniMax-M2': 'MiniMax-M3.1-Flash',
     'minimax-m2': 'MiniMax-M3.1-Flash',
 
-    // Tencent: `hunyuan-hy3` never existed as an API id.
+    // Tencent: `hunyuan-hy3` never existed as an API id, and Tencent switched
+    // the retired preview's requests to Hy4.
     'hunyuan-hy3': 'hy3',
+    'hy4-preview': 'hy4',
 
     // Xiaomi: the V2 series is offline, and V2.5 is routed to V2.6, Pro to Pro.
     'mimo-v2-flash': 'mimo-v2.6-flash',

@@ -4,6 +4,25 @@ All notable changes to the "LLM Tokenizer" extension will be documented in this 
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## [2.6.1] - 2026-12-06
+
+### Changed
+- **The model registry, checked again against each provider's
+  documentation on 2026-12-06.**
+  - Shut down, and so gone, a saved choice moving to the replacement its
+    provider names: Claude Sonnet 4.5 (30 November, to Sonnet 5.5), Gemini
+    2.5 Pro and 2.5 Flash (routed since 1 December to 3.8 Flash and 3.5
+    Flash-Lite), Hy4 preview (7 December, to Hy4) and Grok Build 0.1 (19
+    November). xAI names no replacement for Grok Build, so it moves to Grok
+    4.7, the model xAI gives for code, as does Grok Code Fast, which Grok
+    Build served.
+  - Deprecated, and kept until they are shut down: Gemini 4 Argon (15
+    December, then routed to 4 Carbon), Hy3 (30 December), Claude Opus 4.5
+    (22 January) and Gemini 3.1 Flash-Lite (7 May).
+
+  That makes 90 models across 13 providers, 55 of them counted with the
+  model's own tokenizer.
+
 ## [2.6.0] - 2026-12-06
 
 ### Added

@@ -4,7 +4,7 @@
   <h1>LLM Tokenizer</h1>
 
   <p><b>The ultimate AI token counter for your IDE.</b><br>
-  Token counting for 95 models — exact where the tokenizer is public, honestly labelled where it is not.</p>
+  Token counting for 90 models — exact where the tokenizer is public, honestly labelled where it is not.</p>
 
   <p>
     <a href="https://marketplace.visualstudio.com/items?itemName=matteoteodori.llm-tokenizer">
@@ -41,7 +41,7 @@ Stop copying and pasting into web calculators. Get precise counts right where yo
 ## Features
 
 ### 🎯 Core Features
-- **Exact counts, not guesses**: 58 of the 95 supported models are tokenized with the model's own tokenizer. The rest are clearly marked with `≈`.
+- **Exact counts, not guesses**: 55 of the 90 supported models are tokenized with the model's own tokenizer. The rest are clearly marked with `≈`.
 - **Real-time Token Count**: The active file's token count in the Status Bar
 - **Context Limit Warnings**: Indicators at 80% and 100% of the model's *usable input* limit
 - **Project-wide Counting**: Workspace totals with caching, cancellation, and multi-root support
@@ -78,7 +78,7 @@ session records, on this machine, and sends nothing anywhere.
 
 ## Supported Models
 
-95 models across 13 providers. Every id is checked against the provider's own
+90 models across 13 providers. Every id is checked against the provider's own
 documentation, and a model its provider has retired is removed; one it has
 only deprecated stays until the date it is shut down. A model you picked from
 the status bar is migrated automatically, to the replacement its provider
@@ -96,10 +96,10 @@ name, shortened for Llama: `llama-4-scout` is `Llama-4-Scout-17B-16E-Instruct`.
 |------------|--------|----------|
 | OpenAI     | GPT-5.6 Sol/Terra/Luna, GPT-5.5, GPT-5.4 (+mini), GPT-5.3 Codex, GPT-5.2, GPT-5.1, GPT-5, GPT-4.1, GPT-4o (+mini), o3, gpt-oss 120b/20b | Exact |
 | OpenAI     | GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Sol, GPT-6 Luna, GPT-6 Astra | Estimated³ |
-| Anthropic  | Claude Fable 5.2, Haiku 5.5, Sonnet 5.5, Opus 5.5, Fable 5.1, Opus 5, Sonnet 5, Fable 5, Opus 4.8/4.7/4.6/4.5, Sonnet 4.6/4.5, Haiku 4.5 | Estimated |
-| Google     | Gemini 3.1 Pro, 3.1 Flash-Lite, 3 Flash, 2.5 Pro/Flash, Gemma 4 | Exact¹ |
+| Anthropic  | Claude Fable 5.2, Haiku 5.5, Sonnet 5.5, Opus 5.5, Fable 5.1, Opus 5, Sonnet 5, Fable 5, Opus 4.8/4.7/4.6/4.5, Sonnet 4.6, Haiku 4.5 | Estimated |
+| Google     | Gemini 3.1 Pro, 3.1 Flash-Lite, 3 Flash, Gemma 4 | Exact¹ |
 | Google     | Gemini 4 Carbon, 4 Argon, 3.8 Flash, 3.6 Flash, 3.5 Flash-Lite | Estimated² |
-| xAI        | Grok 4.7, 4.6, 4.5, 4.3, 4.20, Grok Build 0.1 | Estimated |
+| xAI        | Grok 4.7, 4.6, 4.5, 4.3, 4.20 | Estimated |
 | DeepSeek   | DeepSeek V4.1 Flash, V4 Pro | Exact¹ |
 | Meta       | Muse Spark Open 816B-A42B, Muse Glimmer 30B, Llama 4 Scout, Llama 4 Maverick, Llama 3.3 70B, Llama 3.1 8B | Exact¹ |
 | Mistral    | Mistral Large 4, Large 3, Medium 3.5, Small 4 | Exact¹ |
@@ -110,7 +110,7 @@ name, shortened for Llama: `llama-4-scout` is `Llama-4-Scout-17B-16E-Instruct`.
 | MiniMax    | MiniMax M3.1 Flash, M3 | Exact¹ |
 | Moonshot   | Kimi K3.1 Pro, K3, K2.7 Code, K2.6 | Exact¹ |
 | Xiaomi     | MiMo V2.6 Pro, V2.6 Flash | Exact¹ |
-| Tencent    | Hy4 preview, Hy3 | Exact¹ |
+| Tencent    | Hy3 | Exact¹ |
 | Tencent    | Hy4 | Estimated⁴ |
 
 ¹ After a one-time tokenizer download, from the commit of the vocabulary's
