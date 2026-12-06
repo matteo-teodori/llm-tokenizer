@@ -173,9 +173,13 @@ type GptTokenizerModule = {
  * `length / 3.8`, and because the scan folds `exact &&=` across every file, one
  * such file relabelled an entire exact workspace as an estimate.
  *
- * An empty set restores the behaviour the other two backends already have and
- * the one the comments argue for: special tokens belong to chat templating, not
- * to the contents of a file. Shared and frozen — it is read on every count.
+ * An empty set has it count the literal as the text it is: special tokens
+ * belong to chat templating, not to the contents of a file. Kimi's backend
+ * does the same, as Moonshot's rank table holds no special tokens. A
+ * tokenizer.json differs: the Rust library it is written for matches its added
+ * tokens wherever they occur, so `<|endoftext|>` is one token for Qwen and
+ * `<|begin_of_text|>` one for Llama, and the `hf` backend counts them as that
+ * library does. Shared and frozen — it is read on every count.
  */
 const ENCODE_LITERALLY: ReadonlySet<string> = new Set<string>();
 
@@ -224,6 +228,13 @@ function tiktokenEncoder(encoding: TiktokenEncoding): Encoder {
  * load-bearing — one upstream import-path change and the VSIX would silently
  * grow by two orders of magnitude. Verified equivalent: identical counts on
  * Llama 3, Qwen 3, DeepSeek, Mistral and Gemma, including CJK and emoji.
+ *
+ * Exact where the runtime's Unicode is the Rust library's, 16.0. A pattern's
+ * `\p{…}` classes are read from the runtime's own tables, 15.1 in VS Code
+ * 1.105 and 17.0 in 1.149, so a character new in 16.0 or in 17.0 can end a
+ * piece where Rust's would not. Measured with Hy4's pattern: under 15.1, 70
+ * of 5,185 probes holding one of 16.0's new characters came out otherwise,
+ * and under 17.0, 59 of 4,803 holding one of 17.0's, by three tokens at most.
  */
 /**
  * `encode` returns an encoding object, not an array — reading `.length` on it

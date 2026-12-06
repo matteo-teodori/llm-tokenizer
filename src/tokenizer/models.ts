@@ -359,7 +359,7 @@ function rankTable(source: PinnedSource, charsPerToken: number): ModelInfo['enco
  * Where that estimate is a bare figure, it is a placeholder rather than a
  * calibration. Each sits below what its family's vocabulary measures on the
  * corpus above (Llama 3.3 4.137, Llama 4, Muse Glimmer and Muse Spark Open
- * 4.155, DeepSeek 3.931, Mistral Large 4 4.049, Tekken 3.855, GLM-5 4.128,
+ * 4.155, DeepSeek 3.931, Mistral Large 4 4.050, Tekken 3.855, GLM-5 4.128,
  * MiniMax 4.114, MiMo 4.058, Hy 3.950 and 3.993), so a count shown before the
  * download leans high.
  */
