@@ -4,7 +4,7 @@
   <h1>LLM Tokenizer</h1>
 
   <p><b>The ultimate AI token counter for your IDE.</b><br>
-  Token counting for 97 models — exact where the tokenizer is public, honestly labelled where it is not.</p>
+  Token counting for 99 models — exact where the tokenizer is public, honestly labelled where it is not.</p>
 
   <p>
     <a href="https://marketplace.visualstudio.com/items?itemName=matteoteodori.llm-tokenizer">
@@ -41,7 +41,7 @@ Stop copying and pasting into web calculators. Get precise counts right where yo
 ## Features
 
 ### 🎯 Core Features
-- **Exact counts, not guesses**: 58 of the 97 supported models are tokenized with the model's own tokenizer. The rest are clearly marked with `≈`.
+- **Exact counts, not guesses**: 59 of the 99 supported models are tokenized with the model's own tokenizer. The rest are clearly marked with `≈`.
 - **Real-time Token Count**: The active file's token count in the Status Bar
 - **Context Limit Warnings**: Indicators at 80% and 100% of the model's *usable input* limit
 - **Project-wide Counting**: Workspace totals with caching, cancellation, and multi-root support
@@ -78,7 +78,7 @@ session records, on this machine, and sends nothing anywhere.
 
 ## Supported Models
 
-97 models across 13 providers. Every id is checked against the provider's own
+99 models across 13 providers. Every id is checked against the provider's own
 documentation, and a model its provider has retired is removed; one it has
 only deprecated stays until the date it is shut down. A model you picked from
 the status bar is migrated automatically, to the replacement its provider
@@ -103,8 +103,8 @@ name, shortened for Llama: `llama-4-scout` is `Llama-4-Scout-17B-16E-Instruct`.
 | DeepSeek   | DeepSeek V4.1 Flash, V4 Pro | Exact¹ |
 | Meta       | Muse Spark Open 816B-A42B, Muse Glimmer 30B, Llama 4 Scout, Llama 4 Maverick, Llama 3.3 70B, Llama 3.1 8B | Exact¹ |
 | Mistral    | Mistral Large 4, Large 3, Medium 3.5, Small 4 | Exact¹ |
-| Alibaba    | Qwen3.8 Max/Flash/27B/2.4T-A95B, Qwen3.6 27B, Qwen3.6 35B-A3B | Exact¹ |
-| Alibaba    | Qwen3.7 Max/Plus/Flash, Qwen3.6 Plus | Estimated |
+| Alibaba    | Qwen4 35B-A3B, Qwen3.8 Max/Flash/27B/2.4T-A95B, Qwen3.6 27B, Qwen3.6 35B-A3B | Exact¹ |
+| Alibaba    | Qwen4-Max, Qwen3.7 Max/Plus/Flash, Qwen3.6 Plus | Estimated |
 | Zhipu      | GLM-5.4, GLM-5.3, GLM-5.3-Flash, GLM-5.3-FlashX, GLM-5.2, GLM-5.1, GLM-5 | Exact¹ |
 | Zhipu      | GLM-5-Turbo | Estimated⁴ |
 | MiniMax    | MiniMax M3.1 Flash, M3 | Exact¹ |

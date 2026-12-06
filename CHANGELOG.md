@@ -14,6 +14,9 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
     Google's SDK maps no Gemini 4 to a vocabulary, and M4's weights are not
     out yet. GLM-5.4 counts exactly, with the tokenizer of GLM-5, whose base
     model Zhipu says it is built from, and so does Hy4 flash, with Hy4's.
+    Qwen4 35B-A3B counts exactly, with the tokenizer.json Qwen publishes
+    beside its own, and Qwen4-Max is estimated: Qwen names no open model it
+    is based on.
   - Counted exactly now: Hy4, whose weights Tencent has published, with
     the tokenizer that came with them.
   - Shut down, and so gone, a saved choice moving to the replacement its
@@ -27,7 +30,7 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
     December, then routed to 4 Carbon), Hy3 (30 December), Claude Opus 4.5
     (22 January) and Gemini 3.1 Flash-Lite (7 May).
 
-  That makes 97 models across 13 providers, 58 of them counted with the
+  That makes 99 models across 13 providers, 59 of them counted with the
   model's own tokenizer.
 
 ### Fixed

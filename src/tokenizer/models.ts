@@ -92,9 +92,10 @@ const GPT6_UNMAPPED = 4.1;
 const GEMINI_UNMAPPED = 3.6;
 
 /**
- * Qwen's API models with no open counterpart (3.7 and 3.6-Plus): the open
- * Qwen3.6 vocabulary, which 3.8 keeps, measures 3.803. Also the estimate every
- * downloadable Qwen model shows until its vocabulary arrives.
+ * Qwen's API models with no open counterpart (4-Max, 3.7 and 3.6-Plus): the
+ * open Qwen3.6 vocabulary, which 3.8 and 4 keep, measures 3.803, and Qwen4's
+ * own tiktoken table 3.802. Also the estimate every downloadable Qwen model
+ * shows until its vocabulary arrives.
  */
 const QWEN_CLOSED = 3.8;
 
@@ -125,8 +126,8 @@ const KIMI = 3.6;
 //
 // Each is read at the commit its main branch was at on 2026-10-20
 // (HF.museSparkOpen: on 2026-10-25; HF.gemma4, HF.gemma4Large and
-// HF.mistralLarge4: on 2026-11-12; HF.hy4: on 2026-12-06), and checked by
-// hash (see PinnedSource).
+// HF.mistralLarge4: on 2026-11-12; HF.hy4 and HF.qwen4: on 2026-12-06), and
+// checked by hash (see PinnedSource).
 // The hashes quoted in the notes below are of the files as published, which
 // is how files were compared; `keptSha256` is not.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -220,6 +221,23 @@ const HF = {
         repo: 'Qwen/Qwen3.8-27B',
         revision: '1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0',
         keptSha256: 'ae50d65939a34a089eaf1e541c15c8a7d866079a5fe9a1d35454e0aa88577753',
+    },
+    /**
+     * Qwen4's own tokenizer reads a tiktoken table at the repo's root, which
+     * needs Qwen's Python; the tokenizer.json in tokenizer-compat/ is there
+     * "for backward compatibility" (sha256 acfb8b5f…). It has the table's
+     * vocabulary and Qwen's split, and no NFC normaliser, as Qwen's own has
+     * none: measured against Qwen's tokenizer over this repository's files
+     * and 200 edge strings, the ids are the same everywhere except around a
+     * literal special-token string, one token here where Qwen's encoder reads
+     * message content as text (`<|endoftext|>`, seven). Its vocabulary and
+     * merges are Qwen3.8's, but HF.qwen38 normalises to NFC.
+     */
+    qwen4: {
+        repo: 'Qwen/Qwen4-35B-A3B',
+        subfolder: 'tokenizer-compat',
+        revision: '849378c8db0d4537b7c6731738147378729d8920',
+        keptSha256: 'ee146ec809f412fa69faa612fb81e0dcb0d9aa23e4276591ee1b51cce70ded05',
     },
     /**
      * Large 4's open weights, published on 2026-10-29 (sha256 23a44435…). Its
@@ -566,14 +584,22 @@ export const MODELS: ModelInfo[] = [
     // Qwen's own model cards call "the official version based on" an open
     // checkpoint (Qwen3.8-Max on 2.4T-A95B, Qwen3.8-Flash on Flash-Next, both
     // sharing HF.qwen38). The 3.7 and 3.6 API models have no open counterpart,
-    // so they are estimated with a ratio measured on the open Qwen3.6 vocab.
+    // and of Qwen4-Max Qwen says only that the open Qwen4 series "shares the
+    // architecture and training techniques": they are estimated, with a ratio
+    // measured on the open vocabulary.
     // ─────────────────────────────────────────────────────────────────────────
     // Model Studio publishes "Context Window" and "Max Input Length" as separate
     // fields, and these are the latter: 991,808 rather than the advertised
     // 1,000,000, and 260,096 rather than 262,144. The registry records what a
     // prompt may actually contain. (The open-weight 3.8 checkpoints are 256K
     // natively — max_position_embeddings 262144 — and their model cards
-    // document the extension to 1M that Alibaba serves.)
+    // document the extension to 1M that Alibaba serves.) For qwen4-35b-a3b
+    // every page prints "991K", as QwenCloud prints Qwen4-Max's and Qwen3.8
+    // 27B's documented 991,808, out of the same 1,000,000 window.
+    // qwen4-max-preview, retired on 2026-11-25 and routed to qwen4-max, was
+    // never listed here.
+    { id: 'qwen4-max', label: 'Qwen4-Max', provider: 'Alibaba', contextLimit: 991_808, encoder: { kind: 'heuristic', charsPerToken: QWEN_CLOSED } },
+    { id: 'qwen4-35b-a3b', label: 'Qwen4 35B-A3B', provider: 'Alibaba', contextLimit: 991_808, encoder: hf(HF.qwen4, QWEN_CLOSED) },
     { id: 'qwen3.8-max', label: 'Qwen3.8-Max', provider: 'Alibaba', contextLimit: 991_808, encoder: hf(HF.qwen38, QWEN_CLOSED) },
     { id: 'qwen3.8-flash', label: 'Qwen3.8-Flash', provider: 'Alibaba', contextLimit: 991_808, encoder: hf(HF.qwen38, QWEN_CLOSED) },
     { id: 'qwen3.8-2.4t-a95b', label: 'Qwen3.8 2.4T-A95B', provider: 'Alibaba', contextLimit: 991_808, encoder: hf(HF.qwen38, QWEN_CLOSED) },

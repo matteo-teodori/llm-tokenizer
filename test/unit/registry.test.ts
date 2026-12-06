@@ -319,10 +319,13 @@ suite('model registry', () => {
         }
 
         // Zhipu says GLM-5.4 loops the layers of the GLM-5 base model; of
-        // GLM-5-Turbo it names no base at all, so that one is estimated.
+        // GLM-5-Turbo it names no base at all, so that one is estimated, as is
+        // Qwen4-Max, of which Qwen says only that the open series shares its
+        // architecture.
         assert.ok(repoOf('glm-5.4'), 'GLM-5.4 downloads no vocabulary');
         assert.strictEqual(repoOf('glm-5.4'), repoOf('glm-5'));
         assert.strictEqual(repoOf('glm-5-turbo'), undefined);
+        assert.strictEqual(repoOf('qwen4-max'), undefined);
 
         assert.ok(repoOf('muse-spark-open-816b-a42b'), 'Muse Spark Open downloads no vocabulary');
         assert.notStrictEqual(repoOf('muse-spark-open-816b-a42b'), repoOf('muse-glimmer-30b'));
