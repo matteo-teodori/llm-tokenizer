@@ -19,11 +19,12 @@
  * Last comes Unicode's licence, for the Unicode data compiled in: the table of
  * confusable characters that scripts/confusables.mjs makes from its data, at
  * the version the table says; the Han script's ranges that Kimi's
- * pre-tokenizer holds, at the version its comment says; and the data of any
- * bundled package that ships Unicode's licence for it, as gpt-tokenizer does
- * from 4.1 for its character tables. Such a package is found by the file, so
- * the line naming it goes when the data does, and its licence must be the one
- * reproduced here.
+ * pre-tokenizer holds, at the version its comment says; the tables that
+ * scripts/unicode-tables.mjs makes for downloaded tokenizers, at the versions
+ * they say; and the data of any bundled package that ships Unicode's licence
+ * for it, as gpt-tokenizer does from 4.1 for its character tables. Such a
+ * package is found by the file, so the line naming it goes when the data
+ * does, and its licence must be the one reproduced here.
  */
 
 import { readFileSync, writeFileSync, readdirSync, existsSync } from 'node:fs';
@@ -77,6 +78,18 @@ if (!hanVersion) {
     console.error('src/tokenizer/kimi.ts says no Scripts.txt version for its Han ranges.');
     process.exit(1);
 }
+// Nor are the tables that read a downloaded tokenizer's Unicode as Rust
+// tokenizers does, made by scripts/unicode-tables.mjs, which says the versions.
+const tables = /UCD_VERSIONS = \{ classes: '([\d.]+)', runtimes: \[([^\]]*)\], normalization: '([\d.]+)' \}/.exec(
+    readFileSync(new URL('src/tokenizer/unicodeTables.ts', root), 'utf8'),
+);
+if (!tables) {
+    console.error('src/tokenizer/unicodeTables.ts says no UCD versions.');
+    process.exit(1);
+}
+const [, classesVersion, runtimeList, normalizationVersion] = tables;
+const tableVersions = [classesVersion, ...runtimeList.split(',').map(v => v.trim().replace(/'/g, ''))];
+const andList = items => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0]);
 // Line endings as git checks them out: CRLF on Windows, by default.
 const unicodeLicence = readFileSync(new URL('scripts/unicode-license.txt', root), 'utf8').replace(/\r\n/g, '\n').trim();
 
@@ -104,7 +117,7 @@ const unicode = [
     '',
     'Unicode-3.0 · https://www.unicode.org/license.txt',
     '',
-    `Compiled in under this licence: the table of confusable characters made from the data of UTS #39 (https://www.unicode.org/reports/tr39/), Unicode ${unicodeVersion}; the ranges of the Han script in Kimi's pre-tokenizer, from Scripts.txt (https://www.unicode.org/Public/${hanVersion}/ucd/Scripts.txt), Unicode ${hanVersion}${unicodeFrom.map(from => `; ${from}`).join('')}.`,
+    `Compiled in under this licence: the table of confusable characters made from the data of UTS #39 (https://www.unicode.org/reports/tr39/), Unicode ${unicodeVersion}; the ranges of the Han script in Kimi's pre-tokenizer, from Scripts.txt (https://www.unicode.org/Public/${hanVersion}/ucd/Scripts.txt), Unicode ${hanVersion}; the tables that read a downloaded tokenizer's patterns and its NFC as Rust tokenizers does, from the Unicode Character Database (https://www.unicode.org/Public/): UnicodeData.txt and Scripts.txt of Unicode ${andList(tableVersions)}, and UnicodeData.txt of Unicode ${normalizationVersion}${unicodeFrom.map(from => `; ${from}`).join('')}.`,
     '',
     '```',
     unicodeLicence,

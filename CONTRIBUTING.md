@@ -58,6 +58,7 @@ scripts/          build-time tooling; bundles.mjs lists the bundles that ship
   logo-icons.mjs  makes media/logo-*.png from icon.png; run it whenever icon.png changes
   pin-tokenizers.mjs  checks the commit and hash every downloaded vocabulary is pinned to
   confusables.mjs writes src/usage/confusables.ts from Unicode's confusables.txt, for a Unicode release
+  unicode-tables.mjs writes src/tokenizer/unicodeTables.ts from the Unicode Character Database
   screenshots/    makes the README's images in docs/images, on invented data; its README says how
 media/            the logo's T at 64 px, for dark themes and for light ones
 build.mjs         the bundler
@@ -82,6 +83,7 @@ packaged.
 | `node scripts/logo-icons.mjs` | Make the T icons in `media/` again from `icon.png` |
 | `node scripts/pin-tokenizers.mjs` | After `npm run compile`: check every vocabulary's pin against Hugging Face, and say where each repo's main has moved |
 | `node scripts/confusables.mjs confusables.txt` | For a Unicode release: write `src/usage/confusables.ts` again from Unicode's `confusables.txt`, which the script's header says where to download |
+| `node scripts/unicode-tables.mjs` | When VS Code's runtime moves to a Unicode version the script's `RUNTIMES` does not list: add it there, with the hash of each file, and write `src/tokenizer/unicodeTables.ts` again; `--check` says whether the file is what the data gives. Should Rust `tokenizers` move from Unicode 16.0's classes or 9.0's NFC, those versions are named in the script, in `src/tokenizer/unicode16.ts` and in its tests |
 | `node scripts/screenshots/capture.mjs …` | Make the README's screenshots and GIF again, in a real VS Code on invented data, in the same change as anything that shows on them; `scripts/screenshots/README.md` has the steps |
 | `npm run package` | Type-check, production build, and the manifest and notices checks |
 | `npm run release` | `package`, then the VSIX itself; nothing is published |

@@ -131,6 +131,20 @@ suite('Hugging Face tokenizers: a byte the vocabulary has no symbol for', () => 
         }
     });
 
+    test("is dropped as well where the pattern is read with Unicode 16.0's classes", () => {
+        // The pre-tokenizer that reads the pattern as Rust does must be built
+        // from the Sequence that drops the byte. U+A7CF, new in 17.0, and
+        // U+1C8A, new in 16.0, send this text to it in every runtime but one
+        // of Unicode 16.0. Rust counts 7, ab and the six bytes of the two;
+        // without the drop there, the library counted 8.
+        const split = { type: 'Split', pattern: { Regex: String.raw`[\p{L}\r]+|[^\p{L}\r]+` }, behavior: 'Isolated', invert: false };
+        const fixture = withoutCR();
+        fixture.pre_tokenizer = { type: 'Sequence', pretokenizers: [split, fixture.pre_tokenizer] };
+        const encoder = hfEncoder(repo, { kind: 'hf', tokenizerJSON: JSON.stringify(fixture), tokenizerConfig: '{}' });
+        assert.strictEqual(encoder.count('a\rb'), 1);
+        assert.strictEqual(encoder.count(`a\rb${String.fromCodePoint(0xa7cf, 0x1c8a)}`), 7);
+    });
+
     test('is looked for only where dropping it is exact: a byte-level BPE with no unk_token, byte fallback, ignore_merges or affixes', () => {
         assert.deepStrictEqual(bytesDroppedBeforeMerging(withoutCR()), [0x0d]);
 

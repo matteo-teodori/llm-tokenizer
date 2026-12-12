@@ -66,14 +66,22 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
   they looked up: such text could count a token or more off, either way.
   They now read them as the model does (`@huggingface/tokenizers` 0.2.0,
   `gpt-tokenizer` 4.1.2).
-- **OpenAI's models and Kimi count characters new in Unicode 16.0 and 17.0
-  as their tokenizers do**, and `'ſ` after a word, which those take for
-  `'s`. VS Code reads character classes from its own Unicode tables, 15.1
-  in VS Code 1.105 and 17.0 in 1.149, where these tokenizers read 16.0's,
-  so an Egyptian hieroglyph new in 16.0 or a CJK Extension J character new
-  in 17.0, beside an apostrophe or a punctuation mark, could count a token
-  or two off. Both now read 16.0's tables on every VS Code
-  (`gpt-tokenizer` 4.1.2, whose tables Kimi's pattern reads too).
+- **Every model counted exactly counts characters new in Unicode 16.0 and
+  17.0 as its own tokenizer does**, and `'ſ` after a word, which those that
+  fold case take for `'s`. VS Code reads character classes from its own
+  Unicode tables, 15.1 in VS Code 1.105 and 17.0 in 1.149, where these
+  tokenizers read 16.0's, so a character new in either, such as an
+  Egyptian hieroglyph or a CJK Extension J character, beside an
+  apostrophe, a digit, a punctuation mark or a space, could count a token
+  or two off. All of them now read 16.0's tables on every VS Code:
+  OpenAI's models and Kimi with those of `gpt-tokenizer` 4.1.2, the models
+  whose tokenizer is downloaded with tables of the extension's own, which
+  leave text holding no such character to VS Code's, as it was.
+- **Qwen3.6 27B and 35B-A3B, Qwen3.8, MiniMax M3 and M3.1 Flash, and MiMo
+  V2.6 normalize text as their tokenizers do**, with Unicode 9.0's tables.
+  VS Code's composed and reordered the marks added to Unicode since, such as
+  Dives Akuru's two-part vowels, which these tokenizers leave as they are,
+  so text holding one could count up to 8 tokens off.
 
 ## [2.6.0] - 2026-12-06
 

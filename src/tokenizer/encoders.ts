@@ -21,6 +21,8 @@
 
 import * as path from 'path';
 
+import type { PinnableTokenizer, TokenizersLibrary } from './unicode16';
+
 /** How a model's tokens are counted, and how much you should trust the number. */
 export type EncoderKind = 'tiktoken' | 'hf' | 'tiktokenModel' | 'heuristic';
 
@@ -231,12 +233,13 @@ function tiktokenEncoder(encoding: TiktokenEncoding): Encoder {
  * grow by two orders of magnitude. Verified equivalent: identical counts on
  * Llama 3, Qwen 3, DeepSeek, Mistral and Gemma, including CJK and emoji.
  *
- * Exact where the runtime's Unicode is the Rust library's, 16.0. A pattern's
- * `\p{…}` classes are read from the runtime's own tables, 15.1 in VS Code
- * 1.105 and 17.0 in 1.149, so a character new in 16.0 or in 17.0 can end a
- * piece where Rust's would not. Measured with Hy4's pattern: under 15.1, 70
- * of 5,185 probes holding one of 16.0's new characters came out otherwise,
- * and under 17.0, 59 of 4,803 holding one of 17.0's, by three tokens at most.
+ * It reads a pattern's `\p{…}` classes from the runtime's own Unicode
+ * tables, 15.1 in VS Code 1.105 and 17.0 in 1.149, and normalizes with the
+ * runtime's NFC, where the Rust library every tokenizer.json is written for
+ * reads 16.0's classes and 9.0's NFC: unicode16.ts has the patterns of its
+ * Split steps and an NFC normalizer read them as Rust does, which is all of
+ * a tokenizer.json that reads Unicode tables in every vocabulary the registry
+ * names. What it leaves to the library, it lists.
  */
 /**
  * `encode` returns an encoding object, not an array — reading `.length` on it
@@ -256,21 +259,35 @@ interface HfEncoding {
     tokens: string[];
 }
 
-type TokenizerCtor = new (
-    tokenizerJSON: unknown,
-    tokenizerConfig: unknown,
-) => { encode(text: string): HfEncoding };
+type HfTokenizer = PinnableTokenizer & { encode(text: string): HfEncoding };
 
-let Tokenizer: TokenizerCtor | undefined;
+type TokenizersModule = TokenizersLibrary & {
+    Tokenizer: new (tokenizerJSON: unknown, tokenizerConfig: unknown) => HfTokenizer;
+};
 
-function loadTokenizerLibrary(): TokenizerCtor {
-    if (!Tokenizer) {
+let library: TokenizersModule | undefined;
+
+function loadTokenizerLibrary(): TokenizersModule {
+    if (!library) {
         // Deferred so a workspace using only OpenAI models never loads it.
         // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const mod = require('@huggingface/tokenizers') as { Tokenizer: TokenizerCtor };
-        Tokenizer = mod.Tokenizer;
+        library = require('@huggingface/tokenizers') as TokenizersModule;
     }
-    return Tokenizer;
+    return library;
+}
+
+/**
+ * unicode16.ts's pinning, deferred like the library. Should it throw, the
+ * tokenizer keeps the library's own reading, as before.
+ */
+function pinUnicode(lib: TokenizersModule, tokenizer: HfTokenizer, json: TokenizerJSON): void {
+    try {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { pinToRustUnicode } = require('./unicode16') as typeof import('./unicode16');
+        pinToRustUnicode(lib, tokenizer, json);
+    } catch {
+        // The library's own reading, as before.
+    }
 }
 
 /** `tokenizer.json` + `tokenizer_config.json`, as text. */
@@ -313,11 +330,10 @@ export function hfEncoder(repo: string, files: HfTokenizerFiles): Encoder {
         return cached;
     }
 
-    const Ctor = loadTokenizerLibrary();
-    const tokenizer = new Ctor(
-        dropBeforeMerging(JSON.parse(files.tokenizerJSON) as TokenizerJSON),
-        parseConfig(files.tokenizerConfig),
-    );
+    const lib = loadTokenizerLibrary();
+    const json = dropBeforeMerging(JSON.parse(files.tokenizerJSON) as TokenizerJSON);
+    const tokenizer = new lib.Tokenizer(json, parseConfig(files.tokenizerConfig));
+    pinUnicode(lib, tokenizer, json);
 
     /**
      * Tokens this tokenizer adds regardless of input.

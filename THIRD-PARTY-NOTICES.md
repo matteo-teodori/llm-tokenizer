@@ -272,7 +272,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 Unicode-3.0 · https://www.unicode.org/license.txt
 
-Compiled in under this licence: the table of confusable characters made from the data of UTS #39 (https://www.unicode.org/reports/tr39/), Unicode 18.0.0; the ranges of the Han script in Kimi's pre-tokenizer, from Scripts.txt (https://www.unicode.org/Public/16.0.0/ucd/Scripts.txt), Unicode 16.0.0; the Unicode data gpt-tokenizer 4.1.2 compiles in (its data/Unicode-LICENSE.txt).
+Compiled in under this licence: the table of confusable characters made from the data of UTS #39 (https://www.unicode.org/reports/tr39/), Unicode 18.0.0; the ranges of the Han script in Kimi's pre-tokenizer, from Scripts.txt (https://www.unicode.org/Public/16.0.0/ucd/Scripts.txt), Unicode 16.0.0; the tables that read a downloaded tokenizer's patterns and its NFC as Rust tokenizers does, from the Unicode Character Database (https://www.unicode.org/Public/): UnicodeData.txt and Scripts.txt of Unicode 16.0.0, 15.1.0, 17.0.0 and 18.0.0, and UnicodeData.txt of Unicode 9.0.0; the Unicode data gpt-tokenizer 4.1.2 compiles in (its data/Unicode-LICENSE.txt).
 
 ```
 UNICODE LICENSE V3
