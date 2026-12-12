@@ -72,9 +72,9 @@ interface Fixture {
 }
 
 /**
- * A byte-level BPE with a symbol for every byte but CR, as Tencent's Hy3 has,
+ * A byte-level BPE with a symbol for every byte but CR, as Tencent's Hy3 had,
  * no `unk_token`, no byte fallback, and three merges: LF LF, `a b` and `; LF`.
- * ByteLevel does no splitting of its own, as in Hy3, so the whole input is one
+ * ByteLevel does no splitting of its own, as in Hy3's, so the whole input is one
  * piece and every CR in these strings sits between symbols that merge.
  */
 function withoutCR(): Fixture {
@@ -138,7 +138,7 @@ suite('Hugging Face tokenizers: a byte the vocabulary has no symbol for', () => 
         whole.model.vocab[CR] = Object.keys(whole.model.vocab).length;
         assert.deepStrictEqual(bytesDroppedBeforeMerging(whole), [], 'every byte has a symbol');
 
-        // Hy3 lacks the symbols of 0xC0, 0xC1 and 0xF5 to 0xFF as well, bytes
+        // Hy3 lacked the symbols of 0xC0, 0xC1 and 0xF5 to 0xFF as well, bytes
         // UTF-8 never produces, so there is nothing to drop for them.
         const unproduced = withoutCR();
         for (const byte of [0xc0, 0xc1, 0xf5, 0xff]) {
@@ -146,7 +146,7 @@ suite('Hugging Face tokenizers: a byte the vocabulary has no symbol for', () => 
         }
         assert.deepStrictEqual(bytesDroppedBeforeMerging(unproduced), [0x0d], 'bytes UTF-8 never produces');
 
-        // ByteLevel after a Split, as in Hy3; and a model with no type, which
+        // ByteLevel after a Split, as in Hy3's; and a model with no type, which
         // Rust and the library both take for a BPE by its fields.
         const split = withoutCR();
         split.pre_tokenizer = { type: 'Sequence', pretokenizers: [{ type: 'Split' }, split.pre_tokenizer] };

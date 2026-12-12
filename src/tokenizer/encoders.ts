@@ -422,8 +422,8 @@ function isBPE(model: ModelJSON): boolean {
  * byte. But Rust leaves it out of the piece before merging, so the symbols
  * either side of it become neighbours and can merge, while this library
  * merges with it still in place and skips it afterwards (`BPE.encode`), so
- * they cannot. Tencent's Hy3 has no symbol for CR: `\r\n\r\n` came out as two
- * tokens where Rust gives one, `;\r\n` as two where Rust gives one, and CRLF
+ * they cannot. Tencent's Hy3, in the registry until December 2026, had no
+ * symbol for CR: `\r\n\r\n` came out as two tokens where Rust gives one, `;\r\n` as two where Rust gives one, and CRLF
  * copies of this repository's 172 text files as 875,837 tokens against
  * Rust's 817,733 (+7.1%), 166 of the files off, the worst by 23.5%.
  *
@@ -437,9 +437,10 @@ function isBPE(model: ModelJSON): boolean {
  *
  * Only bytes UTF-8 produces: TextEncoder, which ByteLevel encodes with,
  * yields no 0xC0, 0xC1 or 0xF5–0xFF for any code point or lone surrogate.
- * Measured on the 20 vocabularies the registry pins: only Hy3's lacks any
- * symbol, 14 of them, CR's, 0xC0's, 0xC1's and 0xF5's to 0xFF's, so Hy3's
- * list is CR alone.
+ * Measured on the 20 vocabularies the registry pinned in December 2026: only
+ * Hy3's lacked any symbol, 14 of them, CR's, 0xC0's, 0xC1's and 0xF5's to
+ * 0xFF's, so its list was CR alone. The 19 left lack none: the step is kept
+ * for the next vocabulary that does.
  */
 export function bytesDroppedBeforeMerging(tokenizer: TokenizerJSON): number[] {
     const model = tokenizer.model;

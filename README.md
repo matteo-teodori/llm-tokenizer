@@ -4,7 +4,7 @@
   <h1>LLM Tokenizer</h1>
 
   <p><b>The ultimate AI token counter for your IDE.</b><br>
-  Token counting for 99 models — exact where the tokenizer is public, honestly labelled where it is not.</p>
+  Token counting for 94 models — exact where the tokenizer is public, honestly labelled where it is not.</p>
 
   <p>
     <a href="https://marketplace.visualstudio.com/items?itemName=matteoteodori.llm-tokenizer">
@@ -41,7 +41,7 @@ Stop copying and pasting into web calculators. Get precise counts right where yo
 ## Features
 
 ### 🎯 Core Features
-- **Exact counts, not guesses**: 59 of the 99 supported models are tokenized with the model's own tokenizer. The rest are clearly marked with `≈`.
+- **Exact counts, not guesses**: 54 of the 94 supported models are tokenized with the model's own tokenizer. The rest are clearly marked with `≈`.
 - **Real-time Token Count**: The active file's token count in the Status Bar
 - **Context Limit Warnings**: Indicators at 80% and 100% of the model's *usable input* limit
 - **Project-wide Counting**: Workspace totals with caching, cancellation, and multi-root support
@@ -78,27 +78,28 @@ session records, on this machine, and sends nothing anywhere.
 
 ## Supported Models
 
-99 models across 13 providers. Every id is checked against the provider's own
+94 models across 13 providers. Every id is checked against the provider's own
 documentation, and a model its provider has retired is removed; one it has
-only deprecated stays until the date it is shut down. A model you picked from
-the status bar is migrated automatically, to the replacement its provider
-names; an old id in the `defaultModel` setting keeps working, though VS Code
-flags it until you update it.
+only deprecated stays until the date it is shut down, or until a release that
+goes out in that month. A model you picked from the status bar is migrated
+automatically, to the replacement its provider names; an old id in the
+`defaultModel` setting keeps working, though VS Code flags it until you update
+it.
 
 Where a provider serves the model, the id is the string its API accepts, which
 is not always the marketing name — Mistral Small 4 is `mistral-small-2603`,
-MiniMax M3 is `MiniMax-M3`, capitals included, and Tencent's Hy3 is `hy3`, never
-`hunyuan-hy3`. Open-weight models with no first-party API (Llama, Muse Spark
+MiniMax M3 is `MiniMax-M3`, capitals included, and Tencent's Hy4 flash is
+`hy4-flash`. Open-weight models with no first-party API (Llama, Muse Spark
 Open, Muse Glimmer, Gemma 4 E4B) use a lowercase form of their Hugging Face
 name, shortened for Llama: `llama-4-scout` is `Llama-4-Scout-17B-16E-Instruct`.
 
 | Provider   | Models | Accuracy |
 |------------|--------|----------|
-| OpenAI     | GPT-5.6 Sol/Terra/Luna, GPT-5.5, GPT-5.4 (+mini), GPT-5.3 Codex, GPT-5.2, GPT-5.1, GPT-5, GPT-4.1, GPT-4o (+mini), o3, gpt-oss 120b/20b | Exact |
-| OpenAI     | GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Sol, GPT-6 Luna, GPT-6 Astra | Estimated³ |
+| OpenAI     | GPT-5.6 Sol/Terra/Luna, GPT-5.5, GPT-5.4 (+mini), GPT-5.3 Codex, GPT-5.2, GPT-5.1, GPT-4.1, GPT-4o (+mini), gpt-oss 120b/20b | Exact |
+| OpenAI     | GPT-6.3 Astra, GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Sol, GPT-6.1 Terra, GPT-6 Sol, GPT-6 Luna, GPT-6 Astra | Estimated³ |
 | Anthropic  | Claude Fable 5.2, Haiku 5.5, Sonnet 5.5, Opus 5.5, Fable 5.1, Opus 5, Sonnet 5, Fable 5, Opus 4.8/4.7/4.6/4.5, Sonnet 4.6, Haiku 4.5 | Estimated |
 | Google     | Gemini 3.1 Pro, 3.1 Flash-Lite, 3 Flash, Gemma 4 | Exact¹ |
-| Google     | Gemini 4 Carbon, 4 Neon, 4 Hydrogen, 4 Argon, 3.8 Flash, 3.6 Flash, 3.5 Flash-Lite | Estimated² |
+| Google     | Gemini 4 Carbon, 4 Neon, 4 Hydrogen, 3.8 Flash, 3.6 Flash, 3.5 Flash-Lite | Estimated² |
 | xAI        | Grok 4.7, 4.6, 4.5, 4.3, 4.20 | Estimated |
 | DeepSeek   | DeepSeek V4.1 Flash, V4 Pro | Exact¹ |
 | Meta       | Muse Spark Open 816B-A42B, Muse Glimmer 30B, Llama 4 Scout, Llama 4 Maverick, Llama 3.3 70B, Llama 3.1 8B | Exact¹ |
@@ -109,9 +110,9 @@ name, shortened for Llama: `llama-4-scout` is `Llama-4-Scout-17B-16E-Instruct`.
 | Zhipu      | GLM-5-Turbo | Estimated⁴ |
 | MiniMax    | MiniMax M3.1 Flash, M3 | Exact¹ |
 | MiniMax    | MiniMax M4 | Estimated⁵ |
-| Moonshot   | Kimi K3.1 Pro, K3, K2.7 Code, K2.6 | Exact¹ |
+| Moonshot   | Kimi K3.1 Pro, K3 | Exact¹ |
 | Xiaomi     | MiMo V2.6 Pro, V2.6 Flash | Exact¹ |
-| Tencent    | Hy4, Hy4 flash, Hy3 | Exact¹ |
+| Tencent    | Hy4, Hy4 flash | Exact¹ |
 
 ¹ After a one-time tokenizer download, from the commit of the vocabulary's
 repository that this version names, and checked against its hash: a later

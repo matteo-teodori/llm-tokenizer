@@ -179,7 +179,7 @@ suite('model registry', () => {
         // model still fails the build, and when tiktoken publishes a gpt-6
         // mapping the entries move to `tiktoken` and this list goes back to
         // empty.
-        const noPublishedEncoding = new Set(['gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna']);
+        const noPublishedEncoding = new Set(['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna']);
 
         for (const model of MODELS.filter(m => m.provider === 'OpenAI')) {
             if (noPublishedEncoding.has(model.id)) {
@@ -243,10 +243,11 @@ suite('model registry', () => {
 
     test('a retired id migrates to the replacement its provider names', () => {
         // Each provider's own deprecation page, read 2026-11-12, and the newer
-        // pairs again on 2026-12-06. Following the
-        // provider puts a saved choice on the model its user calls next, where
-        // a model of the registry's choosing need not be. A deprecated model,
-        // still served, stays listed until it is shut down.
+        // pairs again on 2026-12-06 and 2026-12-12. Following the provider
+        // puts a saved choice on the model its user calls next, where a model
+        // of the registry's choosing need not be. A deprecated model, still
+        // served, stays listed until it is shut down, or until a release that
+        // goes out in that month.
         const replacements: [retired: string, replacement: string][] = [
             // OpenAI shut these down on 2026-10-23 (api/docs/deprecations).
             ['o4-mini', 'gpt-5.6-terra'],
@@ -255,6 +256,10 @@ suite('model registry', () => {
             ['gpt-4-turbo', 'gpt-5.6-sol'],
             ['gpt-4', 'gpt-5.6-sol'],
             ['gpt-3.5-turbo', 'gpt-5.6-terra'],
+            // And these on 2026-12-11, naming GPT-6.2 Sol for all three.
+            ['gpt-5', 'gpt-6.2-sol'],
+            ['o3', 'gpt-6.2-sol'],
+            ['o3-pro', 'gpt-6.2-sol'],
             // Anthropic, the newest of each line (the Claude API models reference).
             ['claude-sonnet-4-5', 'claude-sonnet-5-5'],
             ['claude-3-opus', 'claude-opus-5-5'],
@@ -266,6 +271,8 @@ suite('model registry', () => {
             ['gemini-2.0-flash', 'gemini-3.6-flash'],
             ['gemini-2.5-pro', 'gemini-3.8-flash'],
             ['gemini-2.5-flash', 'gemini-3.5-flash-lite'],
+            // And 4 Argon to 4 Carbon from 2026-12-15.
+            ['gemini-4-argon', 'gemini-4-carbon'],
             // xAI serves the retired fast families with Grok 4.3 (docs.grok.com,
             // the May 15 retirement). Grok Build 0.1, which served Grok Code
             // Fast, reached its end of life on 2026-11-19 with no replacement
@@ -288,17 +295,42 @@ suite('model registry', () => {
             ['minimax-m2.5', 'MiniMax-M3.1-Flash'],
             ['minimax-m2.1', 'MiniMax-M3.1-Flash'],
             ['minimax-m2', 'MiniMax-M3.1-Flash'],
-            // Moonshot named K3 when it retired K2.5.
+            // Moonshot named K3 when it retired K2.5, and links K3.1 Pro from
+            // its notice retiring K2.7 Code and K2.6 by the end of December.
             ['kimi-k2.5', 'kimi-k3'],
+            ['kimi-k2.7-code', 'kimi-k3.1-pro'],
+            ['kimi-k2.6', 'kimi-k3.1-pro'],
             // Tencent switched the preview's requests to Hy4 when it took it
-            // offline on 2026-12-07.
+            // offline on 2026-12-07, and switches Hy3's to Hy4 flash on
+            // 2026-12-30; hunyuan-hy3, never Tencent's, goes with Hy3.
             ['hy4-preview', 'hy4'],
+            ['hy3', 'hy4-flash'],
+            ['hunyuan-hy3', 'hy4-flash'],
         ];
 
         const ids = new Set(MODELS.map(m => m.id));
         for (const [retired, replacement] of replacements) {
             assert.ok(!ids.has(retired), `${retired} is retired and must not be offered`);
             assert.strictEqual(findModel(retired)?.id, replacement, `${retired} should migrate to ${replacement}`);
+        }
+    });
+
+    test("a provider's own alias names the model the provider gives it", () => {
+        // Mistral's pages, read 2026-12-12: Large 4's gives it
+        // `mistral-large-latest` and `mistral-large`, where Large 3's gives
+        // neither, and `mistral-large-4` is its floating major alias; Medium
+        // 3.5's and Small 4's give their `-latest`. OpenAI's: "The `gpt-5.6`
+        // alias routes requests to GPT-5.6 Sol."
+        const named: [alias: string, model: string][] = [
+            ['mistral-large-latest', 'mistral-large-4-0'],
+            ['mistral-large', 'mistral-large-4-0'],
+            ['mistral-large-4', 'mistral-large-4-0'],
+            ['mistral-medium-latest', 'mistral-medium-3-5'],
+            ['mistral-small-latest', 'mistral-small-2603'],
+            ['gpt-5.6', 'gpt-5.6-sol'],
+        ];
+        for (const [alias, model] of named) {
+            assert.strictEqual(findModel(alias)?.id, model, `${alias} should name ${model}`);
         }
     });
 

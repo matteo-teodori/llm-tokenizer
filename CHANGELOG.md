@@ -8,9 +8,9 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
 
 ### Changed
 - **The model registry, checked again against each provider's
-  documentation on 2026-12-06.**
-  - Added: GPT-6.2 Sol and Astra, Gemini 4 Neon and Hydrogen, and MiniMax
-    M4, which are estimated: OpenAI has not said which encoding GPT-6 uses,
+  documentation on 2026-12-12.**
+  - Added: GPT-6.3 Astra, GPT-6.2 Sol and Astra, Gemini 4 Neon and
+    Hydrogen, and MiniMax M4, which are estimated: OpenAI has not said which encoding GPT-6 uses,
     Google's SDK maps no Gemini 4 to a vocabulary, and M4's weights are not
     out yet. GLM-5.4 counts exactly, with the tokenizer of GLM-5, whose base
     model Zhipu says it is built from, and so does Hy4 flash, with Hy4's.
@@ -20,17 +20,21 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
   - Counted exactly now: Hy4, whose weights Tencent has published, with
     the tokenizer that came with them.
   - Shut down, and so gone, a saved choice moving to the replacement its
-    provider names: Claude Sonnet 4.5 (30 November, to Sonnet 5.5), Gemini
-    2.5 Pro and 2.5 Flash (routed since 1 December to 3.8 Flash and 3.5
-    Flash-Lite), Hy4 preview (7 December, to Hy4) and Grok Build 0.1 (19
-    November). xAI names no replacement for Grok Build, so it moves to Grok
-    4.7, the model xAI gives for code, as does Grok Code Fast, which Grok
-    Build served.
-  - Deprecated, and kept until they are shut down: Gemini 4 Argon (15
-    December, then routed to 4 Carbon), Hy3 (30 December), Claude Opus 4.5
-    (22 January) and Gemini 3.1 Flash-Lite (7 May).
+    provider names: GPT-5 and o3 (11 December, to GPT-6.2 Sol), Claude
+    Sonnet 4.5 (30 November, to Sonnet 5.5), Gemini 2.5 Pro and 2.5 Flash
+    (routed since 1 December to 3.8 Flash and 3.5 Flash-Lite), Hy4 preview
+    (7 December, to Hy4) and Grok Build 0.1 (19 November). xAI names no
+    replacement for Grok Build, so it moves to Grok 4.7, the model xAI gives
+    for code, as does Grok Code Fast, which Grok Build served.
+  - Gone too, as their providers retire them later this month: Gemini 4
+    Argon (routed to 4 Carbon from 15 December), Kimi K2.7 Code and K2.6 (by
+    the end of December, to K3.1 Pro) and Hy3 (30 December, to Hy4 flash).
+  - Deprecated, and kept for now: Claude Opus 4.5 (shut down on 22 January)
+    and Gemini 3.1 Flash-Lite (7 May).
+  - `mistral-large-latest` and `mistral-large` mean Mistral Large 4 now, as
+    Mistral's documentation gives them, where they meant Large 3.
 
-  That makes 99 models across 13 providers, 59 of them counted with the
+  That makes 94 models across 13 providers, 54 of them counted with the
   model's own tokenizer.
 - **OpenAI's models count faster**: file by file, 13% faster in VS Code
   1.105 and 39% in 1.149 over this repository's files, and twice as fast
@@ -70,13 +74,6 @@ Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how
   in 17.0, beside an apostrophe or a punctuation mark, could count a token
   or two off. Both now read 16.0's tables on every VS Code
   (`gpt-tokenizer` 4.1.2, whose tables Kimi's pattern reads too).
-- **Hy3 counts text with Windows line endings as its own tokenizer
-  does.** Its vocabulary has no symbol for the carriage return, which that
-  tokenizer drops before joining the symbols either side of it, and the
-  library that runs it here dropped only after, so they never joined: text
-  with CRLF line endings counted high, by up to 24% in a file and by 7%
-  over this repository's files. With CRLF, CR or mixed line endings, every
-  count measured now matches the tokenizer's own.
 
 ## [2.6.0] - 2026-12-06
 

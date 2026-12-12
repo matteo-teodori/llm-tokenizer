@@ -14,7 +14,8 @@
  *
  * Anything removed needs an entry in MODEL_ALIASES so existing users are
  * migrated rather than silently reset. A model its provider deprecates stays
- * until the date it shuts down, and goes at the first refresh after it.
+ * until the date it shuts down, and goes at the first refresh after it; one
+ * that shuts down in the month a release goes out goes with that release.
  */
 
 import type { PinnedSource } from './encoders';
@@ -293,11 +294,6 @@ const HF = {
         revision: 'b61f21852680ee02a29e946e18cf8697f4844061',
         keptSha256: 'dfcb73957bcaa76926f674d9d5cf7e5b2b5765bd005684e45d24d5031fc3ae22',
     },
-    hunyuan: {
-        repo: 'tencent/Hy3',
-        revision: 'a960ebc3da325ba167f069f76c41eb62c9280d22',
-        keptSha256: '813f61e338a0d897442fa2c408a08cde88c2d4fd5066f56fcf82cc60085f23ec',
-    },
     /**
      * Hy4 and Hy4 flash serve a byte-identical tokenizer.json (sha256
      * 2e3f3d22…), so one download covers both. It is not Hy4 preview's
@@ -360,8 +356,8 @@ function rankTable(source: PinnedSource, charsPerToken: number): ModelInfo['enco
  * calibration. Each sits below what its family's vocabulary measures on the
  * corpus above (Llama 3.3 4.137, Llama 4, Muse Glimmer and Muse Spark Open
  * 4.155, DeepSeek 3.931, Mistral Large 4 4.050, Tekken 3.855, GLM-5 4.128,
- * MiniMax 4.114, MiMo 4.058, Hy 3.950 and 3.993), so a count shown before the
- * download leans high.
+ * MiniMax 4.114, MiMo 4.058, Hy4 3.950), so a count shown before the download
+ * leans high.
  */
 function hf(source: PinnedSource, charsPerToken: number): ModelInfo['encoder'] {
     return { kind: 'hf', ...source, fallback: { kind: 'heuristic', charsPerToken } };
@@ -383,8 +379,11 @@ export const MODELS: ModelInfo[] = [
     // OpenAI — exact, offline. tiktoken is OpenAI's own tokenizer.
     // ─────────────────────────────────────────────────────────────────────────
     // The GPT-6 models are the OpenAI entries that are *not* exact — see
-    // GPT6_UNMAPPED. GPT-6.2 came out on 2026-11-17 as Sol and Astra; its
-    // healthcare and law variants are left out, as GPT-6 Rosalind was.
+    // GPT6_UNMAPPED. GPT-6.2 came out on 2026-11-17 as Sol and Astra, and
+    // GPT-6.3 on 2026-12-11 as Astra alone, 922,000 tokens of input
+    // (api/docs/models/gpt-6.3-astra, read 2026-12-12); their healthcare and
+    // law variants are left out, as GPT-6 Rosalind was.
+    { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra', provider: 'OpenAI', contextLimit: 922_000, encoder: { kind: 'heuristic', charsPerToken: GPT6_UNMAPPED } },
     { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', provider: 'OpenAI', contextLimit: 922_000, encoder: { kind: 'heuristic', charsPerToken: GPT6_UNMAPPED } },
     { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra', provider: 'OpenAI', contextLimit: 922_000, encoder: { kind: 'heuristic', charsPerToken: GPT6_UNMAPPED } },
     { id: 'gpt-6.1-sol', label: 'GPT-6.1 Sol', provider: 'OpenAI', contextLimit: 922_000, encoder: { kind: 'heuristic', charsPerToken: GPT6_UNMAPPED } },
@@ -398,7 +397,7 @@ export const MODELS: ModelInfo[] = [
     // GPT-5.5, 5.4, 5.2 and 5.1 publish only a window (1,050,000 or 400,000) and
     // a 128,000 max output — no separate input cap. Every OpenAI model that does
     // publish one sets it to exactly window minus max output (922,000 for
-    // GPT-5.6 and GPT-6, 272,000 for GPT-5, GPT-5.3 Codex and GPT-5.4 mini), so
+    // GPT-5.6 and GPT-6, 272,000 for GPT-5.3 Codex and GPT-5.4 mini), so
     // these four carry that derived figure rather than the larger window: a
     // "does it fit" warning should err early, not late.
     { id: 'gpt-5.5', label: 'GPT-5.5', provider: 'OpenAI', contextLimit: 922_000, encoder: { kind: 'tiktoken', encoding: 'o200k_base' } },
@@ -408,27 +407,23 @@ export const MODELS: ModelInfo[] = [
     { id: 'gpt-5.2', label: 'GPT-5.2', provider: 'OpenAI', contextLimit: 272_000, encoder: { kind: 'tiktoken', encoding: 'o200k_base' } },
     { id: 'gpt-5.1', label: 'GPT-5.1', provider: 'OpenAI', contextLimit: 272_000, encoder: { kind: 'tiktoken', encoding: 'o200k_base' } },
     // Deprecated, and still served until (api/docs/deprecations, read
-    // 2026-12-06): gpt-5 and o3 2026-12-11 (OpenAI's replacement is
-    // gpt-6.2-sol), gpt-4o, gpt-4o-mini and gpt-4.1 2027-01-14 (gpt-6-luna),
-    // gpt-5.1 and gpt-5.3-codex 2027-04-01 (gpt-6.2-sol; it named gpt-6-sol on
-    // 2026-11-12, and gpt-5.6-sol for gpt-5 and o3). Each stays until then,
+    // 2026-12-12): gpt-4o, gpt-4o-mini and gpt-4.1 2027-01-14 (OpenAI's
+    // replacement is gpt-6-luna), gpt-5.1 and gpt-5.3-codex 2027-04-01
+    // (gpt-6.2-sol; it named gpt-6-sol on 2026-11-12). Each stays until then,
     // and goes, with an alias to its replacement, at the first refresh after
-    // its date, every alias that names it re-pointed: `o3-pro` names o3, and
-    // OpenAI names gpt-6.2-sol for both. The models OpenAI shut down on
-    // 2026-10-23, o4-mini, GPT-4 Turbo and GPT-3.5 Turbo among them, alias to
-    // the substitutes it named then.
+    // its date, or with a release that goes out in its month. gpt-5, o3 and
+    // o3-pro shut down on 2026-12-11, each aliased to
+    // gpt-6.2-sol, the replacement OpenAI names for all three, and the models
+    // OpenAI shut down on 2026-10-23, o4-mini, GPT-4 Turbo and GPT-3.5 Turbo
+    // among them, alias to the substitutes it named then.
     //
-    // gpt-4.1, gpt-4o, gpt-4o-mini and o3 publish no input cap either, yet keep
+    // gpt-4.1, gpt-4o and gpt-4o-mini publish no input cap either, yet keep
     // their whole window. The rule above carries the caps OpenAI publishes for
-    // some GPT-5 and GPT-6 models over to their siblings; these four are an
-    // older generation that never had one, and the rule would put o3 at
-    // 100,000, half its window, flagging prompts that leave ample room for the
-    // answer. All four are gone by 2027-01-14.
-    { id: 'gpt-5', label: 'GPT-5', provider: 'OpenAI', contextLimit: 272_000, encoder: { kind: 'tiktoken', encoding: 'o200k_base' } },
+    // some GPT-5 and GPT-6 models over to their siblings; these three are an
+    // older generation that never had one. All three are gone by 2027-01-14.
     { id: 'gpt-4.1', label: 'GPT-4.1', provider: 'OpenAI', contextLimit: 1_047_576, encoder: { kind: 'tiktoken', encoding: 'o200k_base' } },
     { id: 'gpt-4o', label: 'GPT-4o', provider: 'OpenAI', contextLimit: 128_000, encoder: { kind: 'tiktoken', encoding: 'o200k_base' } },
     { id: 'gpt-4o-mini', label: 'GPT-4o mini', provider: 'OpenAI', contextLimit: 128_000, encoder: { kind: 'tiktoken', encoding: 'o200k_base' } },
-    { id: 'o3', label: 'o3', provider: 'OpenAI', contextLimit: 200_000, encoder: { kind: 'tiktoken', encoding: 'o200k_base' } },
     // The open-weight models use the Harmony response format, and tiktoken
     // gives them o200k_harmony: o200k_base's split pattern and ranks with
     // Harmony's special tokens added. Special tokens are counted as text here
@@ -474,7 +469,8 @@ export const MODELS: ModelInfo[] = [
     { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', provider: 'Anthropic', contextLimit: 1_000_000, claudeCodeBaseContext: 200_000, encoder: { kind: 'heuristic', charsPerToken: CLAUDE_LEGACY } },
     // Deprecated: Anthropic retires it on 2027-01-22 and suggests
     // claude-opus-5-5 in its place (the Claude API's models reference, read
-    // 2026-12-06). It stays until then, and goes, aliased there, after.
+    // 2026-12-06). It stays until then, and goes, aliased there, after, or
+    // with a release that goes out in January 2027.
     { id: 'claude-opus-4-5', label: 'Claude Opus 4.5', provider: 'Anthropic', contextLimit: 200_000, encoder: { kind: 'heuristic', charsPerToken: CLAUDE_LEGACY } },
     { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', provider: 'Anthropic', contextLimit: 200_000, encoder: { kind: 'heuristic', charsPerToken: CLAUDE_LEGACY } },
 
@@ -488,17 +484,17 @@ export const MODELS: ModelInfo[] = [
     // are aliased to those below, as 2.5 Pro and 2.5 Flash are to 3.8 Flash and
     // 3.5 Flash-Lite, where Google has routed them since 2026-12-01. Gemini 4
     // Argon, deprecated on 2026-12-01, is routed to 4 Carbon from 2026-12-15,
-    // and 3.1 Flash-Lite shuts down on 2027-05-07
-    // (aistudio.google.com/docs/deprecations, read 2026-12-06): each stays
-    // until then, and goes, aliased to its replacement, at the first refresh
-    // after. Gemini 4's windows are input and output together, with no
-    // separate input cap (aistudio.google.com/docs/models), and the SDK maps
-    // none of them to a vocabulary. These are the Gemini API's dates: Google
+    // so it goes with this month's release, aliased there, and 3.1 Flash-Lite
+    // shuts down on 2027-05-07 (aistudio.google.com/docs/deprecations, read
+    // 2026-12-12): it stays until then, and goes, aliased to its replacement,
+    // at the first refresh after, or with a release that goes out in May 2027.
+    // Gemini 4's windows are input and output together, with no separate input
+    // cap (aistudio.google.com/docs/models), and the SDK maps none of them to a
+    // vocabulary. These are the Gemini API's dates: Google
     // Cloud retires some sooner (3.6 Flash on 2026-11-19).
     { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
     { id: 'gemini-4-neon', label: 'Gemini 4 Neon', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
     { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
-    { id: 'gemini-4-argon', label: 'Gemini 4 Argon', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
     { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
     { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
     { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', provider: 'Google', contextLimit: 1_048_576, encoder: { kind: 'heuristic', charsPerToken: GEMINI_UNMAPPED } },
@@ -566,7 +562,7 @@ export const MODELS: ModelInfo[] = [
     // and counts with its own file. Large 3 and Medium 3.5 were deprecated on
     // 2026-10-31 and retire on 2027-04-30, Large 4 the replacement Mistral
     // names for both (docs.mistral.ai/models, read 2026-11-12): they stay until
-    // then.
+    // then, or until a release that goes out in April 2027.
     //
     // Large 3 has its own file; Medium 3.5 and Small 4 share another. The two
     // vocabularies differ only in reserved slots 36 and 37, so ordinary text
@@ -674,15 +670,13 @@ export const MODELS: ModelInfo[] = [
     // Moonshot Kimi — exact. Moonshot publishes a tiktoken rank table rather
     // than a tokenizer.json, which is why these were estimated until 2.1.
     // ─────────────────────────────────────────────────────────────────────────
-    // Moonshot closed the K2 series to new users on 2026-10-31 and plans to
-    // retire it by the end of December 2026 (platform.kimi.ai/docs/pricing/
-    // chat): it stays until then, and goes at the first refresh after, aliased
-    // to K3.1 Pro, which Moonshot's notice links the migration to (its FAQ
-    // also tells how to switch to K3, which counts the same).
+    // Moonshot closed the K2 series to new users on 2026-10-31 and retires it
+    // by the end of December 2026 (platform.kimi.ai/docs/pricing/chat, read
+    // 2026-12-12), so K2.7 Code and K2.6 went with this month's release,
+    // aliased to K3.1 Pro, which Moonshot's notice links the migration to (its
+    // FAQ also tells how to switch to K3, which counts the same).
     { id: 'kimi-k3.1-pro', label: 'Kimi K3.1 Pro', provider: 'Moonshot', contextLimit: 1_048_576, encoder: rankTable(HF.kimi, KIMI) },
     { id: 'kimi-k3', label: 'Kimi K3', provider: 'Moonshot', contextLimit: 1_048_576, encoder: rankTable(HF.kimi, KIMI) },
-    { id: 'kimi-k2.7-code', label: 'Kimi K2.7 Code', provider: 'Moonshot', contextLimit: 262_144, encoder: rankTable(HF.kimi, KIMI) },
-    { id: 'kimi-k2.6', label: 'Kimi K2.6', provider: 'Moonshot', contextLimit: 262_144, encoder: rankTable(HF.kimi, KIMI) },
 
     // ─────────────────────────────────────────────────────────────────────────
     // Xiaomi MiMo / Tencent Hy — exact.
@@ -696,21 +690,20 @@ export const MODELS: ModelInfo[] = [
 
     // `hunyuan-hy3` was never a Tencent id — it appears on none of their model
     // tables, on either the international or the China site. The real ids are
-    // `hy4`, `hy4-flash` and `hy3`, and Tencent publishes a "Maximum Input
-    // (Tokens)" column separately from the context window: 960k for both Hy4
-    // models and 192k for Hy3, where k is 1024 (the China docs write Hy4's
-    // window as "1024k", and 960k + 64k of output closes exactly to it).
-    // "Hy4 flash" is Tencent's own spelling, on both sites.
+    // `hy4` and `hy4-flash`, and Tencent publishes a "Maximum Input (Tokens)"
+    // column separately from the context window: 960k for both, where k is
+    // 1024 (the China docs write Hy4's window as "1024k", and 960k + 64k of
+    // output closes exactly to it). "Hy4 flash" is Tencent's own spelling, on
+    // both sites.
     //
     // Hy4 left preview on 2026-11-04 with image understanding added. Tencent
     // took hy4-preview offline on 2026-12-07 and switched its requests to hy4
     // (cloud.tencent.com/announce/detail/2559), so it is aliased there. Hy3
     // goes offline on 2026-12-30, Beijing time, its calls switched to Hy4
-    // flash: it stays until then, and goes, aliased there, at the first
-    // refresh after.
+    // flash (cloud.tencent.com/announce/detail/2602, read 2026-12-12), so it
+    // went with this month's release, aliased there.
     { id: 'hy4', label: 'Hy4', provider: 'Tencent', contextLimit: 983_040, encoder: hf(HF.hy4, 3.6) },
     { id: 'hy4-flash', label: 'Hy4 flash', provider: 'Tencent', contextLimit: 983_040, encoder: hf(HF.hy4, 3.6) },
-    { id: 'hy3', label: 'Hy3', provider: 'Tencent', contextLimit: 196_608, encoder: hf(HF.hunyuan, 3.6) },
 ];
 
 /**
@@ -724,9 +717,11 @@ export const MODELS: ModelInfo[] = [
  * retired, or routes the old id's requests to it, the alias points at that
  * model, even when another listed model shares the retired one's vocabulary:
  * the count is for the model the user calls next. A few are still served but
- * were curated out as an older generation or a superseded variant:
- * gemini-2.5-flash-lite, the GLM-4 models, and OpenAI's o3-pro ahead of its
- * shutdown. A saved choice is migrated on first run rather than silently reset
+ * were curated out as an older generation or a superseded variant,
+ * gemini-2.5-flash-lite and the GLM-4 models, and a few went with the release
+ * of the month their provider retires them in, ahead of the date:
+ * gemini-4-argon, kimi-k2.7-code, kimi-k2.6 and hy3. A saved choice is
+ * migrated on first run rather than silently reset
  * to the default, with a one-time notice unless only the case changed.
  * `findModel` follows a single hop, so when a target is itself retired, every
  * alias pointing at it is re-pointed in the same change.
@@ -748,16 +743,17 @@ export const MODEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
     'claude-3-opus': 'claude-opus-5-5',
     'claude-3-haiku': 'claude-haiku-5-5',
 
-    // OpenAI: shut down on 2026-10-23, each to the substitute OpenAI's
-    // deprecations page names for it. o3-pro is served until 2026-12-11, and
-    // goes to o3 until then.
+    // OpenAI: shut down on 2026-10-23 and 2026-12-11, each to the substitute
+    // OpenAI's deprecations page names for it.
     'gpt-4': 'gpt-5.6-sol',
     'gpt-4-turbo': 'gpt-5.6-sol',
     'gpt-3.5-turbo': 'gpt-5.6-terra',
     o1: 'gpt-5.6-sol',
     'o3-mini': 'gpt-5.6-sol',
     'o4-mini': 'gpt-5.6-terra',
-    'o3-pro': 'o3',
+    'o3-pro': 'gpt-6.2-sol',
+    'gpt-5': 'gpt-6.2-sol',
+    o3: 'gpt-6.2-sol',
     // OpenAI's own: "The `gpt-5.6` alias routes requests to GPT-5.6 Sol."
     'gpt-5.6': 'gpt-5.6-sol',
 
@@ -771,6 +767,7 @@ export const MODEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
     'gemini-3.7-flash': 'gemini-3.8-flash',
     'gemini-2.5-pro': 'gemini-3.8-flash',
     'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+    'gemini-4-argon': 'gemini-4-carbon',
     // Shut down. Google names gemini-3.6-flash in 2.0 Flash's place. Its
     // deprecation page no longer lists 1.5 Pro, which goes where the 2.5 Pro
     // it was aliased to goes, so that a choice migrated before goes there too.
@@ -805,24 +802,26 @@ export const MODEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
     'llama-3.3': 'llama-3.3-70b',
     'llama-3.2': 'llama-3.1-8b',
     codellama: 'llama-3.1-8b',
-    'mistral-large': 'mistral-large-2512',
+    'mistral-large': 'mistral-large-4-0',
     'qwen3.5': 'qwen3.6-27b',
     qwen3: 'qwen3.6-27b',
     'qwq-32b': 'qwen3.6-27b',
     'qwen-2.5-coder': 'qwen3.6-27b',
 
     // Mistral: the registry carried the marketing names, which the API does not
-    // accept. `mistral-medium-3` and the `-latest` aliases are Mistral's own
-    // documented aliases and resolve to the same rows.
+    // accept. The `-latest` aliases are Mistral's own: Large 4's page gives it
+    // `mistral-large-latest`, and `mistral-large` too, where Large 3's gives
+    // only `mistral-large-2512` (docs.mistral.ai/models, read 2026-12-12).
+    // `mistral-medium-3` was one for Medium 3.5 until Mistral's pages dropped it
+    // in December, and stays for choices saved with it.
     'mistral-large-3': 'mistral-large-2512',
-    'mistral-large-latest': 'mistral-large-2512',
+    'mistral-large-latest': 'mistral-large-4-0',
     'mistral-medium-3.5': 'mistral-medium-3-5',
     'mistral-medium-3': 'mistral-medium-3-5',
     'mistral-medium-latest': 'mistral-medium-3-5',
     'mistral-small-4': 'mistral-small-2603',
     'mistral-small-latest': 'mistral-small-2603',
-    // `mistral-large-4` is Mistral's documented floating major alias, as
-    // `mistral-medium-3` is for Medium 3.5.
+    // `mistral-large-4` is Mistral's documented floating major alias.
     'mistral-large-4': 'mistral-large-4-0',
 
     // MiniMax: the API documents mixed-case ids only. M3.1 Flash serves its
@@ -839,9 +838,10 @@ export const MODEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
     'MiniMax-M2': 'MiniMax-M3.1-Flash',
     'minimax-m2': 'MiniMax-M3.1-Flash',
 
-    // Tencent: `hunyuan-hy3` never existed as an API id, and Tencent switched
-    // the retired preview's requests to Hy4.
-    'hunyuan-hy3': 'hy3',
+    // Tencent: `hunyuan-hy3` never existed as an API id, and Tencent switches
+    // Hy3's calls to Hy4 flash and switched the retired preview's to Hy4.
+    'hunyuan-hy3': 'hy4-flash',
+    hy3: 'hy4-flash',
     'hy4-preview': 'hy4',
 
     // Xiaomi: the V2 series is offline, and V2.5 is routed to V2.6, Pro to Pro.
@@ -849,9 +849,12 @@ export const MODEL_ALIASES: Readonly<Record<string, string>> = Object.freeze({
     'mimo-v2.5': 'mimo-v2.6-flash',
     'mimo-v2.5-pro': 'mimo-v2.6-pro',
 
-    // Zhipu / Moonshot. Moonshot named K3 when it retired K2.5 in August.
+    // Zhipu / Moonshot. Moonshot named K3 when it retired K2.5 in August, and
+    // links the K2 series' migration to K3.1 Pro.
     'glm-4.7': 'glm-5',
     'glm-4.6': 'glm-5',
     'glm-4.5': 'glm-5',
     'kimi-k2.5': 'kimi-k3',
+    'kimi-k2.7-code': 'kimi-k3.1-pro',
+    'kimi-k2.6': 'kimi-k3.1-pro',
 });
