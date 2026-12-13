@@ -4,7 +4,7 @@ All notable changes to the "LLM Tokenizer" extension will be documented in this 
 
 Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how to structure this file.
 
-## [2.6.1] - 2026-12-06
+## [2.6.1] - 2026-12-13
 
 ### Changed
 - **The model registry, checked again against each provider's
