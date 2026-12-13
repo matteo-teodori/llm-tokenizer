@@ -32,8 +32,9 @@ export const SHIPPED_BUNDLES = [
         external: ['vscode'],
     },
     {
-        // The Claude Code usage feature, loaded only once it is on or one of
-        // its commands runs: off, activation parses none of it.
+        // Agent Usage, Claude Code's and Codex's, loaded only once either
+        // agent's reading is on or one of its commands runs: off, activation
+        // parses none of it.
         entryPoints: ['src/usage/usageService.ts'],
         outfile: 'out/usage.js',
         external: ['vscode'],

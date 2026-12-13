@@ -8,7 +8,7 @@ import * as vscode from 'vscode';
 import { TokenizerService } from '../../src/tokenizer/tokenizerService';
 import { isDownloadable } from '../../src/tokenizer/encoders';
 import { TokenizerDownloadError, TokenizerStore, keptSha256, writeWhole } from '../../src/tokenizer/tokenizerStore';
-import { findModel } from '../../src/tokenizer/registry';
+import { MODELS, findModel } from '../../src/tokenizer/registry';
 import type { ModelInfo } from '../../src/tokenizer/registry';
 import { MAX_TOKENIZED_FILE_BYTES } from '../../src/constants';
 
@@ -182,14 +182,30 @@ suite('tokenizer service', () => {
     test('counts OpenAI models exactly, with known values', async () => {
         // Golden values from tiktoken itself. A change here means the encoding
         // tables shifted, which would silently move every OpenAI count.
+        // So are the rest, each of which gpt-tokenizer 4.0.0 counted a token
+        // or more off: byte-order marks inside text; U+0085 after a space;
+        // `'ſ`, whose long s folds to the `s` of `'s`; and before `'s`, a
+        // letter new in Unicode 16.0 (U+13460) and a code point new in 17.0
+        // (U+3291F), as 4.0.0 read them with the runtime's own tables, 15.1 in
+        // VS Code 1.105 and 17.0 in 1.149, where tiktoken reads 16.0's.
         const cases: [string, string, number][] = [
             ['gpt-5.6-sol', 'Hello world!', 3],
             ['gpt-5.6-sol', 'const x = 42;', 6],
+            ['gpt-5.6-sol', 'a\uFEFFb', 3],
+            ['gpt-5.6-sol', '\uFEFF\uFEFF', 1],
+            ['gpt-5.6-sol', 'hello\uFEFFworld', 3],
+            ['gpt-5.6-sol', ' \u0085a', 4],
+            ['gpt-5.6-sol', " I'\u017F", 2],
+            ['gpt-5.6-sol', "it\u{13460}'s", 6],
+            ['gpt-5.6-sol', "it\u{3291F}'s", 7],
         ];
 
+        // The marks are invisible in a failure message, so it names them.
+        const shown = (text: string): string =>
+            text.replace(/[\u0085\uFEFF]/g, mark => `<U+${mark.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}>`);
         for (const [id, text, expected] of cases) {
             const result = await tokenizer.count(text, model(id));
-            assert.strictEqual(result.count, expected, `${id} on "${text}"`);
+            assert.strictEqual(result.count, expected, `${id} on "${shown(text)}"`);
             assert.strictEqual(result.exact, true);
         }
     });
@@ -635,8 +651,10 @@ suite('tokenizer service', () => {
 
     test('every Kimi model shares one downloaded rank table', async () => {
         // The rank file is byte-identical across the family, so the registry
-        // points them all at one repo: downloading once must serve all four.
-        const repos = ['kimi-k3.1-pro', 'kimi-k3', 'kimi-k2.7-code', 'kimi-k2.6'].map(id => {
+        // points them all at one repo: downloading once must serve them all.
+        const kimis = MODELS.filter(m => m.provider === 'Moonshot').map(m => m.id);
+        assert.ok(kimis.length >= 2, kimis.join(', '));
+        const repos = kimis.map(id => {
             const m = model(id);
             assert.strictEqual(m.encoder.kind, 'tiktokenModel');
             return m.encoder.kind === 'tiktokenModel' ? m.encoder.repo : '';
@@ -644,7 +662,7 @@ suite('tokenizer service', () => {
         assert.strictEqual(new Set(repos).size, 1, `expected one repo, got ${repos.join(', ')}`);
 
         await seedRankTable(storageUri, repos[0]);
-        for (const id of ['kimi-k3.1-pro', 'kimi-k3', 'kimi-k2.7-code', 'kimi-k2.6']) {
+        for (const id of kimis) {
             const result = await tokenizer.count('Hello', seeded(id));
             assert.strictEqual(result.exact, true, `${id} should be exact`);
             assert.strictEqual(result.count, 3, id);
@@ -780,6 +798,36 @@ suite('tokenizer service', () => {
             const at = `https://huggingface.co/${spec.repo}/resolve/${spec.revision}/`;
             assert.ok(asked.length > 0 && asked.every(u => u.startsWith(at)), asked.join(' '));
             // What it kept is what the hash is of: another window reads it back as the same file.
+            assert.strictEqual(await new TokenizerStore(storageUri).isDownloaded(spec), true);
+        } finally {
+            globalThis.fetch = original;
+        }
+    });
+
+    test('a vocabulary in a folder of its repo is read from that folder, and kept under the repo', async () => {
+        // Qwen4 keeps its tokenizer.json in tokenizer-compat/; asked for at
+        // the repo's root, Hugging Face answers 404.
+        const llama = model('llama-3.3-70b');
+        assert.ok(llama.encoder.kind === 'hf');
+        const fixture = path.join(FIXTURES, 'tokenizer', 'tokenizer.json');
+        const spec = {
+            ...llama.encoder,
+            subfolder: 'tokenizer-compat',
+            keptSha256: keptSha256(JSON.stringify(JSON.parse(readFileSync(fixture, 'utf8')))),
+        };
+        const asked: string[] = [];
+        const original = globalThis.fetch;
+        globalThis.fetch = (url: string | URL | Request) => {
+            const asking = url instanceof Request ? url.url : url.toString();
+            asked.push(asking);
+            const body = readFileSync(path.join(FIXTURES, 'tokenizer', path.basename(asking)));
+            return Promise.resolve(new Response(body, { status: 200, headers: { 'content-length': String(body.length) } }));
+        };
+        try {
+            assert.ok((await store.fetch(spec)).kind === 'hf');
+            const at = `https://huggingface.co/${spec.repo}/resolve/${spec.revision}/tokenizer-compat/`;
+            assert.deepStrictEqual(asked.sort(), [`${at}tokenizer.json`, `${at}tokenizer_config.json`]);
+            // Another window's store finds it where this one kept it.
             assert.strictEqual(await new TokenizerStore(storageUri).isDownloaded(spec), true);
         } finally {
             globalThis.fetch = original;

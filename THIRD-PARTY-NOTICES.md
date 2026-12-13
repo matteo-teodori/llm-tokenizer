@@ -2,13 +2,12 @@
 
 The extension is shipped as a bundle: every dependency is compiled into
 `out/*.js` and no `node_modules` directory is packaged. The licences of the
-code compiled in, and of the Unicode data its table of confusable characters
-is made from, are reproduced in full below. The extension itself is MIT; see
-LICENSE.
+code compiled in, and of the Unicode data compiled in with it, are reproduced
+in full below. The extension itself is MIT; see LICENSE.
 
 This file is generated — run `npm run notices` after changing dependencies.
 
-## @huggingface/tokenizers 0.1.3
+## @huggingface/tokenizers 0.2.0
 
 Apache-2.0 · https://github.com/huggingface/tokenizers.js#readme
 
@@ -215,7 +214,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 ```
-## gpt-tokenizer 4.0.0
+## gpt-tokenizer 4.1.2
 
 MIT · https://github.com/niieani/gpt-tokenizer#readme
 
@@ -242,7 +241,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
-## ignore 7.0.8
+## ignore 7.0.17
 
 MIT · https://www.npmjs.com/package/ignore
 
@@ -269,9 +268,11 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
-## Unicode confusables (UTS #39) 18.0.0
+## Unicode data
 
-Unicode-3.0 · https://www.unicode.org/reports/tr39/
+Unicode-3.0 · https://www.unicode.org/license.txt
+
+Compiled in under this licence: the table of confusable characters made from the data of UTS #39 (https://www.unicode.org/reports/tr39/), Unicode 18.0.0; the ranges of the Han script in Kimi's pre-tokenizer, from Scripts.txt (https://www.unicode.org/Public/16.0.0/ucd/Scripts.txt), Unicode 16.0.0; the tables that read a downloaded tokenizer's patterns and its NFC as Rust tokenizers does, from the Unicode Character Database (https://www.unicode.org/Public/): UnicodeData.txt and Scripts.txt of Unicode 16.0.0, 15.1.0, 17.0.0 and 18.0.0, and UnicodeData.txt of Unicode 9.0.0; the Unicode data gpt-tokenizer 4.1.2 compiles in (its data/Unicode-LICENSE.txt).
 
 ```
 UNICODE LICENSE V3

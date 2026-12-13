@@ -20,12 +20,14 @@ their own, so that Claude Code's figures stay as they were. No one's own usage i
 ## Prerequisites
 
 - macOS, with ffmpeg on the PATH (`brew install ffmpeg`).
-- `npm ci` at the repository's root, and `npm test` once, which downloads the
-  VS Code build under `.vscode-test/`: `vscode-darwin-arm64-<version>` on
-  Apple silicon, `vscode-darwin-<version>` on Intel. Use the newest one
-  there: an older one, from an earlier stable run or the floor run, draws an
-  older workbench, and `capture.mjs` refuses one in `.vscode-test` older than
-  the newest there.
+- `npm ci` at the repository's root, and `npm test` just before, which
+  downloads the newest stable VS Code under `.vscode-test/` when it is not
+  there yet: `vscode-darwin-arm64-<version>` on Apple silicon,
+  `vscode-darwin-<version>` on Intel. Use the newest one there: an older one,
+  from an earlier stable run or the floor run, draws an older workbench, and
+  `capture.mjs` refuses one in `.vscode-test` older than the newest there,
+  though it cannot tell whether a newer stable has come out since the last
+  `npm test`.
 - Here: `npm ci --ignore-scripts` (playwright-core, pinned by
   `package-lock.json`; nothing here is part of the extension).
 

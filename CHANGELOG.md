@@ -2,7 +2,86 @@
 
 All notable changes to the "LLM Tokenizer" extension will be documented in this file.
 
-Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
+Check [Keep a Changelog](https://keepachangelog.com/) for recommendations on how to structure this file.
+
+## [2.6.1] - 2026-12-13
+
+### Changed
+- **The model registry, checked again against each provider's
+  documentation on 2026-12-12.**
+  - Added: GPT-6.3 Astra, GPT-6.2 Sol and Astra, Gemini 4 Neon and
+    Hydrogen, and MiniMax M4, which are estimated: OpenAI has not said which encoding GPT-6 uses,
+    Google's SDK maps no Gemini 4 to a vocabulary, and M4's weights are not
+    out yet. GLM-5.4 counts exactly, with the tokenizer of GLM-5, whose base
+    model Zhipu says it is built from, and so does Hy4 flash, with Hy4's.
+    Qwen4 35B-A3B counts exactly, with the tokenizer.json Qwen publishes
+    beside its own, and Qwen4-Max is estimated: Qwen names no open model it
+    is based on.
+  - Counted exactly now: Hy4, whose weights Tencent has published, with
+    the tokenizer that came with them.
+  - Shut down, and so gone, a saved choice moving to the replacement its
+    provider names: GPT-5 and o3 (11 December, to GPT-6.2 Sol), Claude
+    Sonnet 4.5 (30 November, to Sonnet 5.5), Gemini 2.5 Pro and 2.5 Flash
+    (routed since 1 December to 3.8 Flash and 3.5 Flash-Lite), Hy4 preview
+    (7 December, to Hy4) and Grok Build 0.1 (19 November). xAI names no
+    replacement for Grok Build, so it moves to Grok 4.7, the model xAI gives
+    for code, as does Grok Code Fast, which Grok Build served.
+  - Gone too, as their providers retire them later this month: Gemini 4
+    Argon (routed to 4 Carbon from 15 December), Kimi K2.7 Code and K2.6 (by
+    the end of December, to K3.1 Pro) and Hy3 (30 December, to Hy4 flash).
+  - Deprecated, and kept for now: Claude Opus 4.5 (shut down on 22 January)
+    and Gemini 3.1 Flash-Lite (7 May).
+  - `mistral-large-latest` and `mistral-large` mean Mistral Large 4 now, as
+    Mistral's documentation gives them, where they meant Large 3.
+
+  That makes 94 models across 13 providers, 54 of them counted with the
+  model's own tokenizer.
+- **OpenAI's models count faster**: file by file, 13% faster in VS Code
+  1.105 and 39% in 1.149 over this repository's files, and twice as fast
+  over plain English; and the scan of a large workspace no longer slows
+  down as it goes on. A single file of more than a million characters can
+  count up to a third slower (`gpt-tokenizer` 4.1.2).
+
+### Fixed
+- **A byte-order mark inside a .gitignore no longer leaves the whole folder
+  uncounted.** A line holding only one, anywhere but the first line, made
+  every file in the folder ignored, so the project total and Count Tokens
+  left all of it out. A .gitignore is now matched as git matches it in
+  this and four more cases: a mark before a name is part of the name, a
+  line holding only `!` no longer brings back what the lines before it
+  ignore, `***/` works like `**/`, and a line ending CR CR LF keeps one CR
+  in its pattern, as in git, so a .gitignore saved that way no longer
+  leaves out what git does not.
+- **A folder's .gitignore takes precedence over its .git/info/exclude, as
+  in git.** Where both had a rule for a path, the exclude file's won, so
+  `!keep.log` in the .gitignore did not bring back a file that `*.log` in
+  the exclude file ignored. And a file or folder at the top of the
+  workspace folder whose name starts with two dots, such as `..bak`, was
+  taken for one outside it, so no rule matched it or anything in it.
+- **Text holding U+0085 or a byte-order mark (U+FEFF) counts as the
+  model's own tokenizer counts it**, for every model counted exactly. The
+  tokenizers read U+0085 as whitespace and U+FEFF as not, the reverse of
+  JavaScript, and the libraries that run them here followed JavaScript or,
+  for OpenAI's models and Kimi, dropped the mark from the start of a token
+  they looked up: such text could count a token or more off, either way.
+  They now read them as the model does (`@huggingface/tokenizers` 0.2.0,
+  `gpt-tokenizer` 4.1.2).
+- **Every model counted exactly counts characters new in Unicode 16.0 and
+  17.0 as its own tokenizer does**, and `'ſ` after a word, which those that
+  fold case take for `'s`. VS Code reads character classes from its own
+  Unicode tables, 15.1 in VS Code 1.105 and 17.0 in 1.149, where these
+  tokenizers read 16.0's, so a character new in either, such as an
+  Egyptian hieroglyph or a CJK Extension J character, beside an
+  apostrophe, a digit, a punctuation mark or a space, could count a token
+  or two off. All of them now read 16.0's tables on every VS Code:
+  OpenAI's models and Kimi with those of `gpt-tokenizer` 4.1.2, the models
+  whose tokenizer is downloaded with tables of the extension's own, which
+  leave text holding no such character to VS Code's, as it was.
+- **Qwen3.6 27B and 35B-A3B, Qwen3.8, MiniMax M3 and M3.1 Flash, and MiMo
+  V2.6 normalize text as their tokenizers do**, with Unicode 9.0's tables.
+  VS Code's composed and reordered the marks added to Unicode since, such as
+  Dives Akuru's two-part vowels, which these tokenizers leave as they are,
+  so text holding one could count up to 8 tokens off.
 
 ## [2.6.0] - 2026-12-06
 

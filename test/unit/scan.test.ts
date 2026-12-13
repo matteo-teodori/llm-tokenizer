@@ -26,11 +26,12 @@ const roots: vscode.Uri[] = [];
 /**
  * A FolderContext over a real temporary directory.
  *
- * The .gitignore is written to disk rather than stubbed, so these tests
- * exercise the same read path the extension uses. Pass `undefined` to build a
- * context with gitignore support switched off.
+ * The .gitignore, and `exclude` as .git/info/exclude, are written to disk
+ * rather than stubbed, so these tests exercise the same read path the
+ * extension uses. Pass `undefined` to build a context with gitignore support
+ * switched off.
  */
-async function contextFor(gitignore?: string): Promise<{ context: FolderContext; root: vscode.Uri }> {
+async function contextFor(gitignore?: string, exclude?: string): Promise<{ context: FolderContext; root: vscode.Uri }> {
     const root = vscode.Uri.file(
         path.join(os.tmpdir(), `llm-tokenizer-scan-${process.pid}-${roots.length}`),
     );
@@ -42,6 +43,11 @@ async function contextFor(gitignore?: string): Promise<{ context: FolderContext;
             vscode.Uri.joinPath(root, '.gitignore'),
             new TextEncoder().encode(gitignore),
         );
+    }
+    if (exclude !== undefined) {
+        const info = vscode.Uri.joinPath(root, '.git', 'info');
+        await vscode.workspace.fs.createDirectory(info);
+        await vscode.workspace.fs.writeFile(vscode.Uri.joinPath(info, 'exclude'), new TextEncoder().encode(exclude));
     }
 
     const folder: vscode.WorkspaceFolder = { uri: root, name: 'fixture', index: 0 };
@@ -123,6 +129,62 @@ suite('gitignore handling', () => {
         const { context, root } = await contextFor('*.log\n!keep.log\n');
         assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'drop.log'), false), true);
         assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'keep.log'), false), false);
+    });
+
+    test('a byte-order mark further down ignores what git ignores, not the whole folder', async () => {
+        // git takes a mark off the start of the file only. ignore 7.0.8 took
+        // one off the start of every line, so a line holding nothing else
+        // became a pattern that matched every path, and no file in the folder
+        // was counted; one before a name was dropped too, where git keeps it as
+        // part of the name. git 2.50 check-ignore gives exactly this.
+        const { context, root } = await contextFor('a.txt\n\uFEFF\n\uFEFFb.txt\n');
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'a.txt'), false), true);
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'b.txt'), false), false);
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'c.txt'), false), false);
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'src'), true), false);
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, 'src', 'x.ts'), false), false);
+    });
+
+    test('a byte-order mark is taken off the start of the file once, as git takes it', async () => {
+        // The file's own mark goes, and a second, or one that starts the line
+        // after a line left out, is part of the name. git 2.50 check-ignore
+        // gives exactly this.
+        const isIgnored = (context: FolderContext, root: vscode.Uri, name: string): boolean =>
+            context.isIgnored(vscode.Uri.joinPath(root, name), false);
+        const one = await contextFor('\uFEFFa.txt\n');
+        assert.strictEqual(isIgnored(one.context, one.root, 'a.txt'), true, 'one mark');
+        const two = await contextFor('\uFEFF\uFEFFa.txt\n');
+        assert.strictEqual(isIgnored(two.context, two.root, 'a.txt'), false, 'two marks');
+        assert.strictEqual(isIgnored(two.context, two.root, '\uFEFFa.txt'), true, 'two marks, the second kept');
+        const after = await contextFor(`${'**/q/'.repeat(3)}**/z\n\uFEFFb.txt\n`);
+        assert.strictEqual(isIgnored(after.context, after.root, 'b.txt'), false, 'after a line left out');
+        assert.strictEqual(isIgnored(after.context, after.root, '\uFEFFb.txt'), true, 'after a line left out, kept');
+    });
+
+    test('a CR before the LF ending a line is taken off, and only that one, as git takes it', async () => {
+        // git 2.50 check-ignore: `b.txt` CRLF ignores b.txt; `a.txt` CR CR LF
+        // keeps a CR in the pattern, so it ignores a name ending in one.
+        const crlf = await contextFor('b.txt\r\n');
+        assert.strictEqual(crlf.context.isIgnored(vscode.Uri.joinPath(crlf.root, 'b.txt'), false), true, 'CRLF');
+        const twice = await contextFor('a.txt\r\r\n');
+        assert.strictEqual(twice.context.isIgnored(vscode.Uri.joinPath(twice.root, 'a.txt'), false), false, 'CR CR LF');
+        assert.strictEqual(twice.context.isIgnored(vscode.Uri.joinPath(twice.root, 'a.txt\r'), false), true, 'CR CR LF, one kept');
+    });
+
+    test("a .gitignore's rule for a path takes precedence over .git/info/exclude's, as in git", async () => {
+        // git 2.50 check-ignore gives exactly this, in both directions.
+        const reincluded = await contextFor('!keep.log\n', '*.log\n');
+        assert.strictEqual(reincluded.context.isIgnored(vscode.Uri.joinPath(reincluded.root, 'drop.log'), false), true);
+        assert.strictEqual(reincluded.context.isIgnored(vscode.Uri.joinPath(reincluded.root, 'keep.log'), false), false);
+        const ignored = await contextFor('*.log\n', '!keep.log\n');
+        assert.strictEqual(ignored.context.isIgnored(vscode.Uri.joinPath(ignored.root, 'keep.log'), false), true);
+    });
+
+    test('a name that starts with two dots is in the folder, and matched as any other', async () => {
+        const { context, root } = await contextFor('*.bak\n');
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, '..bak'), false), true);
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, '..', 'x.bak'), false), false, 'outside the folder');
+        assert.strictEqual(context.isIgnored(vscode.Uri.joinPath(root, '..'), true), false, 'the folder above');
     });
 
     test("a pattern with more than three '**' is not applied, and costs nothing on a deep path", async () => {

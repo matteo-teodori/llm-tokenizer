@@ -31,6 +31,9 @@
         "paths": {
             "gpt-tokenizer/BytePairEncodingCore": [
                 "node_modules/gpt-tokenizer/cjs/BytePairEncodingCore"
+            ],
+            "gpt-tokenizer/encodingParams/unicode16Data": [
+                "node_modules/gpt-tokenizer/cjs/encodingParams/unicode16Data"
             ]
         }
     },

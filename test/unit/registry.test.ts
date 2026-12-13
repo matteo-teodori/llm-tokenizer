@@ -113,9 +113,9 @@ suite('model registry', () => {
         // and Anthropic documents the undated id as that snapshot's alias.
         assert.strictEqual(modelById('claude-haiku-4-5-20251001')?.label, 'Claude Haiku 4.5');
         assert.strictEqual(modelById('claude-opus-4-5-20251101')?.label, 'Claude Opus 4.5');
-        assert.strictEqual(modelById('claude-sonnet-4-5-20250929')?.label, 'Claude Sonnet 4.5');
         assert.strictEqual(modelById('claude-opus-5-5')?.label, 'Claude Opus 5.5');
         // A retired model is not credited to its replacement, dated or not.
+        assert.strictEqual(modelById('claude-sonnet-4-5-20250929'), undefined);
         assert.strictEqual(modelById('claude-3-5-sonnet-20241022'), undefined);
         assert.strictEqual(modelById('claude-3.5-sonnet'), undefined);
         // Only a Claude id, and only a whole eight-digit date.
@@ -137,12 +137,18 @@ suite('model registry', () => {
         assert.strictEqual(fallback.encoder.kind, 'tiktoken');
     });
 
-    test('Hugging Face encoders name a plausible repo and carry a fallback', () => {
+    test('downloaded vocabularies name a plausible repo and folder, and carry a fallback', () => {
+        // Rank tables too: a pin of either kind can name a folder.
         for (const model of MODELS) {
-            if (model.encoder.kind !== 'hf') {
+            if (!isDownloadable(model.encoder)) {
                 continue;
             }
             assert.match(model.encoder.repo, /^[\w.-]+\/[\w.-]+$/, `${model.id} has a malformed repo`);
+            // A folder in the repo, never a way out of it or a path from its root.
+            const { subfolder } = model.encoder;
+            if (subfolder !== undefined) {
+                assert.match(subfolder, /^[\w-]+(\.[\w-]+)*(\/[\w-]+(\.[\w-]+)*)*$/, `${model.id} has a malformed subfolder`);
+            }
             assert.ok(
                 model.encoder.fallback.charsPerToken > 1 && model.encoder.fallback.charsPerToken < 10,
                 `${model.id} has an implausible fallback ratio`,
@@ -173,7 +179,7 @@ suite('model registry', () => {
         // model still fails the build, and when tiktoken publishes a gpt-6
         // mapping the entries move to `tiktoken` and this list goes back to
         // empty.
-        const noPublishedEncoding = new Set(['gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna']);
+        const noPublishedEncoding = new Set(['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6-sol', 'gpt-6-luna']);
 
         for (const model of MODELS.filter(m => m.provider === 'OpenAI')) {
             if (noPublishedEncoding.has(model.id)) {
@@ -236,10 +242,12 @@ suite('model registry', () => {
     });
 
     test('a retired id migrates to the replacement its provider names', () => {
-        // Each provider's own deprecation page, read 2026-11-12. Following the
-        // provider puts a saved choice on the model its user calls next, where
-        // a model of the registry's choosing need not be. A deprecated model,
-        // still served, stays listed until it is shut down.
+        // Each provider's own deprecation page, read 2026-11-12, and the newer
+        // pairs again on 2026-12-06 and 2026-12-12. Following the provider
+        // puts a saved choice on the model its user calls next, where a model
+        // of the registry's choosing need not be. A deprecated model, still
+        // served, stays listed until it is shut down, or until a release that
+        // goes out in that month.
         const replacements: [retired: string, replacement: string][] = [
             // OpenAI shut these down on 2026-10-23 (api/docs/deprecations).
             ['o4-mini', 'gpt-5.6-terra'],
@@ -248,19 +256,32 @@ suite('model registry', () => {
             ['gpt-4-turbo', 'gpt-5.6-sol'],
             ['gpt-4', 'gpt-5.6-sol'],
             ['gpt-3.5-turbo', 'gpt-5.6-terra'],
+            // And these on 2026-12-11, naming GPT-6.2 Sol for all three.
+            ['gpt-5', 'gpt-6.2-sol'],
+            ['o3', 'gpt-6.2-sol'],
+            ['o3-pro', 'gpt-6.2-sol'],
             // Anthropic, the newest of each line (the Claude API models reference).
+            ['claude-sonnet-4-5', 'claude-sonnet-5-5'],
             ['claude-3-opus', 'claude-opus-5-5'],
             ['claude-3.7-sonnet', 'claude-sonnet-5-5'],
             ['claude-3.5-sonnet', 'claude-sonnet-5-5'],
             ['claude-3-haiku', 'claude-haiku-5-5'],
-            // Google shut 2.0 Flash down on 2026-06-01 (aistudio.google.com/docs/deprecations).
+            // Google shut 2.0 Flash down on 2026-06-01, and has routed 2.5 Pro
+            // and 2.5 Flash since 2026-12-01 (aistudio.google.com/docs/deprecations).
             ['gemini-2.0-flash', 'gemini-3.6-flash'],
-            // xAI serves the retired fast families with Grok 4.3, and Grok Code
-            // Fast with Grok Build (docs.x.ai, the May 15 retirement).
+            ['gemini-2.5-pro', 'gemini-3.8-flash'],
+            ['gemini-2.5-flash', 'gemini-3.5-flash-lite'],
+            // And 4 Argon to 4 Carbon from 2026-12-15.
+            ['gemini-4-argon', 'gemini-4-carbon'],
+            // xAI serves the retired fast families with Grok 4.3 (docs.grok.com,
+            // the May 15 retirement). Grok Build 0.1, which served Grok Code
+            // Fast, reached its end of life on 2026-11-19 with no replacement
+            // named: both go to Grok 4.7, the model xAI gives for code.
             ['grok-4-fast', 'grok-4.3'],
             ['grok-4-1-fast', 'grok-4.3'],
             ['grok-3', 'grok-4.3'],
-            ['grok-code-fast-1', 'grok-build-0.1'],
+            ['grok-build-0.1', 'grok-4.7'],
+            ['grok-code-fast-1', 'grok-4.7'],
             // MiniMax serves the preview's name with M3.1 Flash, and routed its
             // plans' requests for M2.7 and M2.5 there before retiring them on
             // 2026-11-18. It names no replacement for M2.1 and M2, which go
@@ -274,8 +295,17 @@ suite('model registry', () => {
             ['minimax-m2.5', 'MiniMax-M3.1-Flash'],
             ['minimax-m2.1', 'MiniMax-M3.1-Flash'],
             ['minimax-m2', 'MiniMax-M3.1-Flash'],
-            // Moonshot named K3 when it retired K2.5.
+            // Moonshot named K3 when it retired K2.5, and links K3.1 Pro from
+            // its notice retiring K2.7 Code and K2.6 by the end of December.
             ['kimi-k2.5', 'kimi-k3'],
+            ['kimi-k2.7-code', 'kimi-k3.1-pro'],
+            ['kimi-k2.6', 'kimi-k3.1-pro'],
+            // Tencent switched the preview's requests to Hy4 when it took it
+            // offline on 2026-12-07, and switches Hy3's to Hy4 flash on
+            // 2026-12-30; hunyuan-hy3, never Tencent's, goes with Hy3.
+            ['hy4-preview', 'hy4'],
+            ['hy3', 'hy4-flash'],
+            ['hunyuan-hy3', 'hy4-flash'],
         ];
 
         const ids = new Set(MODELS.map(m => m.id));
@@ -285,9 +315,29 @@ suite('model registry', () => {
         }
     });
 
+    test("a provider's own alias names the model the provider gives it", () => {
+        // Mistral's pages, read 2026-12-12: Large 4's gives it
+        // `mistral-large-latest` and `mistral-large`, where Large 3's gives
+        // neither, and `mistral-large-4` is its floating major alias; Medium
+        // 3.5's and Small 4's give their `-latest`. OpenAI's: "The `gpt-5.6`
+        // alias routes requests to GPT-5.6 Sol."
+        const named: [alias: string, model: string][] = [
+            ['mistral-large-latest', 'mistral-large-4-0'],
+            ['mistral-large', 'mistral-large-4-0'],
+            ['mistral-large-4', 'mistral-large-4-0'],
+            ['mistral-medium-latest', 'mistral-medium-3-5'],
+            ['mistral-small-latest', 'mistral-small-2603'],
+            ['gpt-5.6', 'gpt-5.6-sol'],
+        ];
+        for (const [alias, model] of named) {
+            assert.strictEqual(findModel(alias)?.id, model, `${alias} should name ${model}`);
+        }
+    });
+
     test('a model shares another vocabulary only on the evidence its note gives', () => {
-        // MiniMax M3.1 Flash publishes M3's tokenizer.json byte for byte, and
-        // Moonshot calls K3.1 Pro "a post-trained version of Kimi K3". Muse
+        // MiniMax M3.1 Flash publishes M3's tokenizer.json byte for byte, as
+        // Hy4 flash does Hy4's, and Moonshot calls K3.1 Pro "a post-trained
+        // version of Kimi K3". Muse
         // Spark Open has Muse Glimmer's vocabulary but not its added tokens,
         // so it keeps a file of its own.
         const repoOf = (id: string): string | undefined => {
@@ -295,10 +345,19 @@ suite('model registry', () => {
             return encoder && isDownloadable(encoder) ? encoder.repo : undefined;
         };
 
-        for (const [model, owner] of [['MiniMax-M3.1-Flash', 'MiniMax-M3'], ['kimi-k3.1-pro', 'kimi-k3']]) {
+        for (const [model, owner] of [['MiniMax-M3.1-Flash', 'MiniMax-M3'], ['hy4-flash', 'hy4'], ['kimi-k3.1-pro', 'kimi-k3']]) {
             assert.ok(repoOf(model), `${model} downloads no vocabulary`);
             assert.strictEqual(repoOf(model), repoOf(owner), `${model} should share ${owner}'s vocabulary`);
         }
+
+        // Zhipu says GLM-5.4 loops the layers of the GLM-5 base model; of
+        // GLM-5-Turbo it names no base at all, so that one is estimated, as is
+        // Qwen4-Max, of which Qwen says only that the open series shares its
+        // architecture.
+        assert.ok(repoOf('glm-5.4'), 'GLM-5.4 downloads no vocabulary');
+        assert.strictEqual(repoOf('glm-5.4'), repoOf('glm-5'));
+        assert.strictEqual(repoOf('glm-5-turbo'), undefined);
+        assert.strictEqual(repoOf('qwen4-max'), undefined);
 
         assert.ok(repoOf('muse-spark-open-816b-a42b'), 'Muse Spark Open downloads no vocabulary');
         assert.notStrictEqual(repoOf('muse-spark-open-816b-a42b'), repoOf('muse-glimmer-30b'));
@@ -465,7 +524,9 @@ suite('registry data that the manifest depends on', () => {
             }
             assert.match(encoder.revision, /^[0-9a-f]{40}$/, `${model.id} names no commit`);
             assert.match(encoder.keptSha256, /^[0-9a-f]{64}$/, `${model.id} names no hash`);
-            const pin = `${encoder.revision} ${encoder.keptSha256}`;
+            // The folder is part of the pin: the store keeps a repo's file under
+            // the repo's name, wherever in it the file was.
+            const pin = `${encoder.subfolder ?? ''} ${encoder.revision} ${encoder.keptSha256}`;
             assert.strictEqual(pins.get(encoder.repo) ?? pin, pin, `${encoder.repo} is pinned two ways`);
             pins.set(encoder.repo, pin);
         }

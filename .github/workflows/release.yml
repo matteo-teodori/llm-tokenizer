@@ -24,7 +24,7 @@ jobs:
     name: Tag matches package.json
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Check the tag matches package.json
@@ -42,6 +42,22 @@ jobs:
     needs: tag
     uses: ./.github/workflows/ci.yml
 
+  # A dry run hands the VSIX over as the publish job takes it, downloaded by
+  # name from CI's package job. Only a release runs publish, so without this
+  # a change to either artifact action would first be tried by a tag, and a
+  # handoff that failed there would need a new tag once fixed.
+  handoff:
+    name: Hand the VSIX over (dry run)
+    needs: ci
+    if: inputs.dry_run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: vsix
+      - name: The VSIX arrived whole
+        run: unzip -tq llm-tokenizer.vsix
+
   publish:
     name: Publish
     needs: ci
@@ -55,13 +71,16 @@ jobs:
       # publishing to exchange: see its step below.
       id-token: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v5
+      # No npm cache in the job that holds the tokens: a cache another run
+      # wrote is code this job did not choose, and setup-node's own advice for
+      # publishing workflows is to restore none. It costs seconds.
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
-          cache: npm
+          package-manager-cache: false
       # The publishing tools, at the versions the lockfile pins. No package's
       # install script runs in the job that holds the tokens, and nothing is
       # built or tested here: that was CI's.
@@ -69,7 +88,7 @@ jobs:
 
       - name: Download the VSIX CI built
         id: download
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: vsix
 

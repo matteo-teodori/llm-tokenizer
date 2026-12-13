@@ -27,7 +27,11 @@ import type { DownloadableSpec, TokenizerAsset } from './encoders';
 /** Which shape of vocabulary a repo publishes. */
 export type AssetKind = TokenizerAsset['kind'];
 
-/** The file each shape lives in, relative to the repo root. */
+/**
+ * The name of a rank table's file: in the repo, in the folder its pin names,
+ * or at the root where it names none; here, at the root of the repo's
+ * directory, as tokenizer.json and tokenizer_config.json are.
+ */
 const RANK_FILE = 'tiktoken.model';
 
 /**
@@ -369,8 +373,11 @@ export class TokenizerStore {
         token?: vscode.CancellationToken,
     ): Promise<string | undefined> {
         const { repo } = spec;
-        // At the commit the registry names, never at whatever main holds now.
-        const url = `${HF_ENDPOINT}/${repo}/resolve/${spec.revision}/${file}`;
+        // At the commit the registry names, never at whatever main holds now,
+        // and in the folder it names, if any. Kept under the repo's name all
+        // the same: the registry pins each repo one way only.
+        const at = spec.subfolder ? `${spec.subfolder}/${file}` : file;
+        const url = `${HF_ENDPOINT}/${repo}/resolve/${spec.revision}/${at}`;
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
         const cancel = token?.onCancellationRequested(() => controller.abort());
